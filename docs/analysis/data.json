@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-05T11:54:55.249Z",
+  "generatedAt": "2026-12-06T11:51:15.368Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
     "installs": 75,
     "installUsers": 75,
-    "videoDownloads": 842,
+    "videoDownloads": 843,
     "videoDownloadUsers": 34,
     "activeUsers28d": 77,
-    "sessions28d": 434,
+    "sessions28d": 438,
     "crashFreeUsersRate": 0.987012987012987,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-11-22",
-        "count": 5
-      },
       {
         "date": "2026-11-23",
         "count": 26
@@ -67,6 +63,10 @@
       {
         "date": "2026-12-05",
         "count": 0
+      },
+      {
+        "date": "2026-12-06",
+        "count": 1
       }
     ]
   },
@@ -75,13 +75,13 @@
     "intervalDays": 7,
     "summaryDays": 90,
     "summary": {
-      "totalUsers": 82,
-      "totalSessions": 751,
+      "totalUsers": 83,
+      "totalSessions": 764,
       "events": 3,
       "impactedUsers": 2,
       "impactedSessions": 3,
-      "crashFreeUsersPercent": 97.560974,
-      "crashFreeSessionsPercent": 99.60053
+      "crashFreeUsersPercent": 97.59036,
+      "crashFreeSessionsPercent": 99.60733
     },
     "issueCount": 0,
     "openIssues": 0,
@@ -95,9 +95,9 @@
   "traffic": null,
   "github": {
     "releaseCount": 8,
-    "apkDownloads": 159,
-    "assetDownloads": 190,
+    "apkDownloads": 160,
+    "assetDownloads": 191,
     "latestTag": "v1.1.0",
-    "latestDownloads": 52
+    "latestDownloads": 53
   }
 }
