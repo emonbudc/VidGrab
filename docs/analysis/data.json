@@ -1,24 +1,20 @@
 {
-  "generatedAt": "2026-12-14T19:09:35.744Z",
+  "generatedAt": "2026-12-15T23:01:36.417Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
     "installs": 78,
     "installUsers": 78,
-    "videoDownloads": 985,
-    "videoDownloadUsers": 36,
-    "activeUsers28d": 37,
-    "sessions28d": 270,
+    "videoDownloads": 1062,
+    "videoDownloadUsers": 37,
+    "activeUsers28d": 35,
+    "sessions28d": 266,
     "crashFreeUsersRate": 1,
     "bytes": null,
     "videosByDay": [
       {
-        "date": "2026-12-01",
-        "count": 0
-      },
-      {
         "date": "2026-12-02",
-        "count": 16
+        "count": 0
       },
       {
         "date": "2026-12-03",
@@ -62,11 +58,15 @@
       },
       {
         "date": "2026-12-13",
-        "count": 15
+        "count": 17
       },
       {
         "date": "2026-12-14",
-        "count": 12
+        "count": 13
+      },
+      {
+        "date": "2026-12-15",
+        "count": 72
       }
     ]
   },
@@ -76,12 +76,12 @@
     "summaryDays": 90,
     "summary": {
       "totalUsers": 87,
-      "totalSessions": 948,
+      "totalSessions": 983,
       "events": 3,
       "impactedUsers": 2,
       "impactedSessions": 3,
       "crashFreeUsersPercent": 97.70115,
-      "crashFreeSessionsPercent": 99.68355
+      "crashFreeSessionsPercent": 99.69481
     },
     "issueCount": 0,
     "openIssues": 0,
