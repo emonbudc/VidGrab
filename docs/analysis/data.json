@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-15T23:01:36.417Z",
+  "generatedAt": "2026-12-16T14:20:46.267Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
     "installs": 78,
     "installUsers": 78,
-    "videoDownloads": 1062,
+    "videoDownloads": 1066,
     "videoDownloadUsers": 37,
     "activeUsers28d": 35,
-    "sessions28d": 266,
+    "sessions28d": 276,
     "crashFreeUsersRate": 1,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-02",
-        "count": 0
-      },
       {
         "date": "2026-12-03",
         "count": 4
@@ -67,6 +63,10 @@
       {
         "date": "2026-12-15",
         "count": 72
+      },
+      {
+        "date": "2026-12-16",
+        "count": 6
       }
     ]
   },
@@ -76,21 +76,41 @@
     "summaryDays": 90,
     "summary": {
       "totalUsers": 87,
-      "totalSessions": 983,
-      "events": 3,
-      "impactedUsers": 2,
-      "impactedSessions": 3,
-      "crashFreeUsersPercent": 97.70115,
-      "crashFreeSessionsPercent": 99.69481
+      "totalSessions": 996,
+      "events": 4,
+      "impactedUsers": 3,
+      "impactedSessions": 4,
+      "crashFreeUsersPercent": 96.55172,
+      "crashFreeSessionsPercent": 99.5984
     },
-    "issueCount": 0,
-    "openIssues": 0,
-    "fatalIssues": 0,
+    "issueCount": 1,
+    "openIssues": 1,
+    "fatalIssues": 1,
     "nonFatalIssues": 0,
     "anrIssues": 0,
-    "eventCount": 0,
-    "affectedUsers": 0,
-    "issues": []
+    "eventCount": 1,
+    "affectedUsers": 1,
+    "issues": [
+      {
+        "id": "861a9e552e0f0202468231e14efae79e",
+        "title": "okhttp3.internal.concurrent.TaskRunner.awaitTaskToRun",
+        "subtitle": "java.lang.OutOfMemoryError",
+        "errorType": "FATAL",
+        "state": "OPEN",
+        "events": 1,
+        "users": 1,
+        "sessions": 1,
+        "firstSeen": null,
+        "lastSeen": null,
+        "version": "1.1.0",
+        "firstVersion": "1.1.0",
+        "signals": [
+          "SIGNAL_FRESH"
+        ],
+        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B227171017600010857290B4BF5977A_2298303302893873833",
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1796826049000:1797430849000"
+      }
+    ]
   },
   "traffic": null,
   "github": {
