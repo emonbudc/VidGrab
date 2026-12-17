@@ -97,13 +97,19 @@ fun ListPageScreen(url: String, isChannel: Boolean, onBack: () -> Unit, onOpen: 
         Toast.makeText(context, "Adding to downloads…", Toast.LENGTH_SHORT).show()
     }
 
-    // Android 10 and older need storage permission before saving into Downloads.
+    // Android 10 and older need storage permission before saving into Downloads. Explain first
+    // (UX-013), and if it is denied, offer the Settings page instead of a dead-end toast.
     var pendingQuality by remember { mutableStateOf<Pair<BatchScope, BatchQuality>?>(null) }
+    var showStorageExplanation by remember { mutableStateOf(false) }
+    var storageDenied by remember { mutableStateOf(false) }
     val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        val p = pendingQuality ?: return@rememberLauncherForActivityResult
+        val p = pendingQuality
         pendingQuality = null
-        if (result.values.all { it }) start(p.first, p.second)
-        else Toast.makeText(context, "Storage permission is needed to save downloads", Toast.LENGTH_LONG).show()
+        when {
+            result.values.all { it } && p != null -> start(p.first, p.second)
+            result.values.all { it } -> Unit
+            else -> storageDenied = true
+        }
     }
 
     // Tell the user how the batch went once it finishes.
@@ -189,7 +195,13 @@ fun ListPageScreen(url: String, isChannel: Boolean, onBack: () -> Unit, onOpen: 
                             }
                         }
                     }
-                    if (ui.items.isEmpty()) item { EmptyBox("No videos", modifier = Modifier.fillMaxWidth()) }
+                    if (ui.items.isEmpty()) item {
+                        EmptyBox(
+                            "No videos", "This ${if (isChannel) "channel" else "playlist"} has no videos to show",
+                            modifier = Modifier.fillMaxWidth(),
+                            actionLabel = "Go back", onAction = onBack, actionIcon = QtIcons.ArrowBack,
+                        )
+                    }
                     items(ui.items, key = { it.url }) { item ->
                         val selectable = selecting && item.kind == ItemKind.VIDEO
                         val isSelected = item.url in selected
@@ -227,10 +239,27 @@ fun ListPageScreen(url: String, isChannel: Boolean, onBack: () -> Unit, onOpen: 
             asking = null
             if (!Permissions.granted(context, Permissions.storageWrite)) {
                 pendingQuality = scope to quality
-                storageLauncher.launch(Permissions.storageWrite)
+                showStorageExplanation = true
             } else start(scope, quality)
         }
     }
+
+    if (showStorageExplanation) com.vidgrab.app.core.ui.ConfirmDialog(
+        "Allow storage access?",
+        "On this Android version, VidGrab needs storage permission to save downloads into your " +
+            "Downloads folder. Without it, these videos can't be downloaded.",
+        "Continue",
+        onConfirm = { storageLauncher.launch(Permissions.storageWrite) },
+        onDismiss = { showStorageExplanation = false },
+    )
+    if (storageDenied) com.vidgrab.app.core.ui.ConfirmDialog(
+        "Storage permission is off",
+        "Downloads can't be saved without it. You can allow it in Settings, under Permissions > " +
+            "Storage, then try the download again.",
+        "Open Settings",
+        onConfirm = { Permissions.openAppSettings(context) },
+        onDismiss = { storageDenied = false },
+    )
 }
 
 @Composable

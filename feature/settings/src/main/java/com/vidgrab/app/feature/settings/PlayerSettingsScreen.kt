@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vidgrab.app.core.data.PlaybackHistoryRepository
@@ -92,6 +93,12 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
             }
             GroupLabel("Gestures")
             QtCard {
+                SwitchRow(
+                    "Player gestures", "Swipe and tap controls on the video. Seek, volume and speed buttons always work",
+                    s.playerGestures, QtIcons.TouchApp, modifier = Modifier.testTag("player_gestures_toggle"),
+                ) { v -> set { it.copy(playerGestures = v) } }
+                if (s.playerGestures) {
+                RowDivider()
                 SwitchRow("Brightness", "Swipe up or down on the left side", s.gestureBrightness, QtIcons.Brightness) { v ->
                     set { it.copy(gestureBrightness = v) }
                 }
@@ -116,6 +123,7 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
                     NavRow(QtIcons.SlowMotion, "Hold speed", trailing = speedLabel(s.holdSpeed)) {
                         choice = Choice("Hold speed", HoldSpeeds, ::speedLabel, s.holdSpeed) { v -> set { it.copy(holdSpeed = v) } }
                     }
+                }
                 }
             }
             Spacer(Modifier.height(24.dp))

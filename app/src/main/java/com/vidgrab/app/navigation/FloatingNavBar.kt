@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +54,7 @@ fun FloatingNavBar(
                 val active = i == selected
                 val color = if (active) scheme.onSurface else scheme.onSurfaceVariant
                 Column(
-                    Modifier.weight(1f).height(64.dp)
+                    Modifier.weight(1f).height(64.dp).testTag("tab_" + tab.label.lowercase())
                         .pressable(scaleDown = 0.92f, role = Role.Tab, onClick = {
                             if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(i)
@@ -73,13 +74,13 @@ fun FloatingNavBar(
                         ) {
                             if (count > 1) Text(
                                 if (count > 9) "9+" else "$count", color = scheme.onError,
-                                fontSize = 9.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold,
                             )
                         }
                     }
                     Text(
                         tab.label, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontSize = 11.sp, lineHeight = 13.sp,
+                        fontSize = 12.sp, lineHeight = 13.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier.padding(top = 5.dp),
                     )

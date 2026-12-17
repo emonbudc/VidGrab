@@ -15,6 +15,7 @@ import com.vidgrab.app.core.model.PreferredFormat
 import com.vidgrab.app.core.model.PreferredQuality
 import com.vidgrab.app.core.model.ThemeAccent
 import com.vidgrab.app.core.model.ThemeMode
+import com.vidgrab.app.core.model.onboardingSeenFor
 import com.vidgrab.app.core.model.VideoEndMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -59,6 +60,8 @@ class SettingsDataSource(private val context: Context) {
         val gSeek = booleanPreferencesKey("g_seek")
         val gHold = booleanPreferencesKey("g_hold")
         val gDoubleTap = booleanPreferencesKey("g_double_tap")
+        val gMaster = booleanPreferencesKey("g_master")
+        val onboardingSeen = booleanPreferencesKey("onboarding_seen")
         val endMode = stringPreferencesKey("video_end_mode")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
         val backgroundPlay = booleanPreferencesKey("background_play")
@@ -76,6 +79,9 @@ class SettingsDataSource(private val context: Context) {
     val settings: Flow<AppSettings> = context.dataStore.data
         .onStart {
             context.dataStore.edit { p ->
+                // Before any defaults are written below: an empty store is a fresh install (show the
+                // intro), a store with saved settings is an existing user (never show it).
+                if (!p.contains(K.onboardingSeen)) p[K.onboardingSeen] = onboardingSeenFor(p.asMap().isNotEmpty(), null)
                 if (p.contains(K.legacyRegion)) p.remove(K.legacyRegion)
                 if (p.contains(K.legacyOnboarded)) p.remove(K.legacyOnboarded)
                 if (p[K.defaultToggles] != true) {
@@ -123,6 +129,8 @@ class SettingsDataSource(private val context: Context) {
             p[K.gSeek] = s.gestureSeek
             p[K.gHold] = s.gestureHoldSpeed
             p[K.gDoubleTap] = s.gestureDoubleTap
+            p[K.gMaster] = s.playerGestures
+            p[K.onboardingSeen] = s.onboardingSeen
             p[K.endMode] = s.videoEndMode.name
             p[K.keepScreenOn] = s.keepScreenOn
             p[K.backgroundPlay] = s.backgroundPlay
@@ -164,6 +172,8 @@ class SettingsDataSource(private val context: Context) {
         gestureSeek = p[K.gSeek] ?: true,
         gestureHoldSpeed = p[K.gHold] ?: true,
         gestureDoubleTap = p[K.gDoubleTap] ?: true,
+        playerGestures = p[K.gMaster] ?: true,
+        onboardingSeen = onboardingSeenFor(p.asMap().isNotEmpty(), p[K.onboardingSeen]),
         videoEndMode = p[K.endMode]?.let { runCatching { VideoEndMode.valueOf(it) }.getOrNull() } ?: VideoEndMode.REPEAT_ONE,
         keepScreenOn = p[K.keepScreenOn] ?: true,
         backgroundPlay = p[K.backgroundPlay] ?: true,

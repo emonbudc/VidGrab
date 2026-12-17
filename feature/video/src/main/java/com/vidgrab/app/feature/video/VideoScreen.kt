@@ -105,6 +105,7 @@ fun VideoScreen(
     FullscreenEffect(fullscreen && !LocalPipMode.current)
     BackHandler(fullscreen) { fullscreen = false }
     val saved by vm.savedFlow.collectAsStateWithLifecycle()
+    val showUndo = com.vidgrab.app.core.ui.rememberUndoSnackbar()
     // The page's video may already be playing (the mini player sent it back here): draw it at once, details or not.
     val pageItemId = (details as? LoadState.Success)?.data?.item?.let { "web:" + it.url } ?: "web:$url"
     val playingThis = playback.current?.id == pageItemId
@@ -135,8 +136,9 @@ fun VideoScreen(
     val onAutoplay: (Boolean) -> Unit = { v -> scope.launch { settingsRepo.update { it.copy(autoplayNext = v) } } }
     val playerOptions = listOf(
         PlayerOption(if (saved) QtIcons.Bookmark else QtIcons.BookmarkBorder, if (saved) "Saved to Watch later" else "Watch later", saved) {
+            val wasSaved = saved
             vm.toggleSaved()
-            Toast.makeText(context, if (saved) "Removed from Watch later" else "Saved to Watch later", Toast.LENGTH_SHORT).show()
+            showUndo(if (wasSaved) "Removed from Watch later" else "Saved to Watch later") { vm.toggleSaved() }
         },
         PlayerOption(
             QtIcons.Headphones,
@@ -183,8 +185,9 @@ fun VideoScreen(
                                 audioOnly = playback.audioOnly,
                                 onDownload = { sheet.open(v.item.url, v.item) },
                                 onSave = {
+                                    val wasSaved = saved
                                     vm.toggleSaved()
-                                    Toast.makeText(context, if (saved) "Removed from Watch later" else "Saved to Watch later", Toast.LENGTH_SHORT).show()
+                                    showUndo(if (wasSaved) "Removed from Watch later" else "Saved to Watch later") { vm.toggleSaved() }
                                 },
                                 onListen = {
                                     val listening = playback.audioOnly
@@ -358,6 +361,7 @@ private fun VideoActions(
 private fun AboutSheet(v: VideoDetails, vm: VideoViewModel, onDismiss: () -> Unit, onChannel: (String) -> Unit) {
     val context = LocalContext.current
     val saved by vm.savedFlow.collectAsStateWithLifecycle()
+    val showUndo = com.vidgrab.app.core.ui.rememberUndoSnackbar()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
     val plainDescription = remember(v.description) {
@@ -437,7 +441,11 @@ private fun AboutSheet(v: VideoDetails, vm: VideoViewModel, onDismiss: () -> Uni
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, v.item.url), "Share"))
                 }) { Icon(QtIcons.Share, null); Text(" Share") }
-                TextButton(onClick = vm::toggleSaved) {
+                TextButton(onClick = {
+                    val wasSaved = saved
+                    vm.toggleSaved()
+                    showUndo(if (wasSaved) "Removed from Watch later" else "Saved to Watch later") { vm.toggleSaved() }
+                }) {
                     Icon(if (saved) QtIcons.Bookmark else QtIcons.BookmarkBorder, null)
                     Text(if (saved) " Saved" else " Watch later")
                 }

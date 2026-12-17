@@ -191,8 +191,8 @@ fun QtChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modif
     val cs = MaterialTheme.colorScheme
     Row(
         modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(VidGrabTokens.MinTouchTarget)
+            .clip(RoundedCornerShape(22.dp))
             .background(if (selected) cs.primary else cs.surfaceContainerHigh)
             .pressable(scaleDown = 0.95f, onClick = onClick)
             .padding(horizontal = 14.dp),

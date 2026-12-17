@@ -604,7 +604,7 @@ private fun CutPanel(range: LongRange, durationMs: Long, onChange: (LongRange) -
             Icon(QtIcons.ContentCut, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
             Text("Cut · ${clipTime(range.last - range.first)}", style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f).padding(start = 8.dp))
-            QtIconButton(QtIcons.Close, "Cancel cut", onClose, size = 36.dp, iconSize = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            QtIconButton(QtIcons.Close, "Cancel cut", onClose, size = 44.dp, iconSize = 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         androidx.compose.material3.RangeSlider(
             value = range.first.toFloat()..range.last.toFloat(),

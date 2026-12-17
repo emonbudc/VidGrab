@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -81,6 +83,21 @@ internal fun YtSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     var page by remember { mutableStateOf(Page.MAIN) }
+    // Button alternative to the volume swipe (device stream volume, like the gesture sets).
+    val context = LocalContext.current
+    val audio = remember(context) { context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+    var volumeTick by remember { mutableStateOf(0) }
+    fun volumePercent(): Int {
+        volumeTick // re-read after a tap below
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100 / max
+    }
+    fun stepVolume(delta: Int) {
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val target = (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) + delta).coerceIn(0, max)
+        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0)
+        volumeTick++
+    }
     var sleepChoice by remember { mutableStateOf(if (sleepAt == -1L) -1 else if (sleepAt > 0) -2 else 0) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         AnimatedContent(
@@ -97,6 +114,23 @@ internal fun YtSettingsSheet(
                     Page.MAIN -> {
                         if (quality != null && quality.options.isNotEmpty()) NavItem(QtIcons.Tune, "Quality", quality.current) { page = Page.QUALITY }
                         NavItem(QtIcons.Speed, "Playback speed", speedName(state.speed)) { page = Page.SPEED }
+                        // Button alternatives to the double-tap and volume gestures.
+                        NavItem(
+                            QtIcons.Replay10, "Skip back", "${controller.prefs.seekStepSec} s",
+                            modifier = Modifier.testTag("player_skip_back"),
+                        ) { controller.seekBy(-controller.prefs.seekStepSec * 1000L); onDismiss() }
+                        NavItem(
+                            QtIcons.Forward10, "Skip forward", "${controller.prefs.seekStepSec} s",
+                            modifier = Modifier.testTag("player_skip_forward"),
+                        ) { controller.seekBy(controller.prefs.seekStepSec * 1000L); onDismiss() }
+                        NavItem(
+                            QtIcons.VolumeOff, "Volume down", "${volumePercent()}%",
+                            modifier = Modifier.testTag("player_volume_down"),
+                        ) { stepVolume(-1) }
+                        NavItem(
+                            QtIcons.VolumeUp, "Volume up", "${volumePercent()}%",
+                            modifier = Modifier.testTag("player_volume_up"),
+                        ) { stepVolume(1) }
                         NavItem(QtIcons.Timer, "Sleep timer", when {
                             sleepAt == -1L -> "End of video"
                             sleepAt > 0 -> "${((sleepAt - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)} min left"
@@ -155,9 +189,12 @@ internal fun YtSettingsSheet(
 }
 
 @Composable
-private fun NavItem(icon: ImageVector, title: String, value: String?, selected: Boolean = false, onClick: () -> Unit) {
+private fun NavItem(
+    icon: ImageVector, title: String, value: String?, selected: Boolean = false,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).pressable(scaleDown = 0.98f, onClick = onClick).padding(horizontal = 20.dp),
+        modifier.fillMaxWidth().heightIn(min = 56.dp).pressable(scaleDown = 0.98f, onClick = onClick).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))

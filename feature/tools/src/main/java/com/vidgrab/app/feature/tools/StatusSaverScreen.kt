@@ -60,11 +60,34 @@ fun StatusSaverScreen(onBack: () -> Unit) {
     val loading by vm.loading.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(vm::onTreeGranted) }
-    val readLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+    var pickerCancelled by remember { mutableStateOf(false) }
+    var legacyDenied by remember { mutableStateOf(false) }
+    // Android 10 and older read the WhatsApp folder directly and need storage permission first.
+    // Explain before asking (UX-013) instead of firing the system prompt on entry.
+    var legacyNeedsPermission by remember {
+        mutableStateOf(Permissions.legacyRead.isNotEmpty() && !Permissions.granted(context, Permissions.legacyRead))
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { pickerCancelled = false; vm.onTreeGranted(uri) } else pickerCancelled = true
+    }
+    val readLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (Permissions.granted(context, Permissions.legacyRead)) {
+            legacyNeedsPermission = false
+            legacyDenied = false
+            vm.refresh()
+        } else legacyDenied = true
+    }
     LaunchedEffect(Unit) {
-        // Android 10 and older read the WhatsApp folder directly and need storage permission first.
-        if (Permissions.granted(context, Permissions.legacyRead)) vm.refresh() else readLauncher.launch(Permissions.legacyRead)
+        if (!legacyNeedsPermission) vm.refresh()
+    }
+    // Returning from Settings with the permission allowed: carry on without a restart.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        if (legacyNeedsPermission && Permissions.granted(context, Permissions.legacyRead)) {
+            legacyNeedsPermission = false
+            legacyDenied = false
+            vm.refresh()
+        }
+        onPauseOrDispose { }
     }
 
     Scaffold(topBar = {
@@ -78,16 +101,46 @@ fun StatusSaverScreen(onBack: () -> Unit) {
     }) { pad ->
         val mod = Modifier.fillMaxSize().padding(pad)
         when {
+            legacyNeedsPermission -> Column(mod.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(BrandIcons.WhatsApp, null, Modifier.size(64.dp), tint = Color(0xFF25D366))
+                Text("Allow access to WhatsApp statuses", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+                Text(
+                    if (legacyDenied)
+                        "Storage permission is off, so VidGrab can't read the WhatsApp status folder. " +
+                            "Allow it in Settings, under Permissions > Storage, then come back."
+                    else
+                        "On this Android version, VidGrab needs storage permission to read the WhatsApp " +
+                            "status folder on your phone. Statuses you save stay on your phone.",
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 16.dp),
+                )
+                if (legacyDenied) PillButton(
+                    "Open Settings", onClick = { Permissions.openAppSettings(context) },
+                    modifier = Modifier.fillMaxWidth(), icon = QtIcons.Settings,
+                ) else PillButton(
+                    "Allow access", onClick = { readLauncher.launch(Permissions.legacyRead) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             needsAccess -> Column(mod.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(BrandIcons.WhatsApp, null, Modifier.size(64.dp), tint = Color(0xFF25D366))
                 Text("Allow access to WhatsApp statuses", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
                 Text(
-                    "1. View statuses in WhatsApp first\n2. Tap the button below\n3. Tap “Use this folder”, then “Allow”",
+                    "VidGrab only reads the WhatsApp status folder you pick — nothing else on your phone.\n\n" +
+                        "1. View statuses in WhatsApp first\n2. Tap the button below\n3. Tap “Use this folder”, then “Allow”",
                     textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 16.dp),
+                )
+                if (pickerCancelled) Text(
+                    "Folder access wasn't granted, so statuses can't be shown yet. Tap Grant access and choose “Use this folder”, then “Allow”.",
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 16.dp),
                 )
                 PillButton("Grant access", onClick = {
                     picker.launch(if (Build.VERSION.SDK_INT >= 26) vm.initialTreeUri else null)
                 }, modifier = Modifier.fillMaxWidth())
+                PillButton(
+                    "Open app settings", onClick = { Permissions.openAppSettings(context) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp), icon = QtIcons.Settings, secondary = true,
+                )
                 Text("Open WhatsApp", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp).clickable {
                     context.packageManager.getLaunchIntentForPackage("com.whatsapp")?.let(context::startActivity)
                         ?: Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
@@ -96,7 +149,10 @@ fun StatusSaverScreen(onBack: () -> Unit) {
             loading && statuses.isEmpty() -> LoadingBox(mod)
             else -> {
                 val list = statuses.filter { it.isVideo == (tab == 0) }
-                if (list.isEmpty()) EmptyBox("No statuses yet", "Open WhatsApp and watch some statuses, then come back", mod, BrandIcons.WhatsApp)
+                if (list.isEmpty()) EmptyBox(
+                    "No statuses yet", "Open WhatsApp and watch some statuses, then come back", mod, BrandIcons.WhatsApp,
+                    actionLabel = "Refresh", onAction = { vm.refresh() }, actionIcon = QtIcons.Refresh,
+                )
                 else LazyVerticalGrid(GridCells.Fixed(3), mod, contentPadding = PaddingValues(4.dp)) {
                     items(list, key = { it.uri.toString() }) { s ->
                         Box(Modifier.padding(4.dp).aspectRatio(0.75f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)

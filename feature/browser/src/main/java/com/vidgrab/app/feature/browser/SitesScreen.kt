@@ -42,6 +42,7 @@ import com.vidgrab.app.core.ui.brandFor
 import com.vidgrab.app.core.designsystem.QtTopBar
 import com.vidgrab.app.core.ui.ConfirmDialog
 import com.vidgrab.app.core.ui.EmptyBox
+import com.vidgrab.app.core.ui.rememberUndoSnackbar
 import org.koin.compose.viewmodel.koinViewModel
 import java.text.DateFormat
 import java.util.Date
@@ -119,7 +120,11 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     Scaffold(topBar = {
         QtTopBar("History", onBack) { if (history.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("Clear all") } }
     }) { pad ->
-        if (history.isEmpty()) EmptyBox("No browsing history", modifier = Modifier.fillMaxSize().padding(pad), icon = QtIcons.History)
+        if (history.isEmpty()) EmptyBox(
+            "No browsing history", "Pages you visit in the browser will show up here",
+            modifier = Modifier.fillMaxSize().padding(pad), icon = QtIcons.History,
+            actionLabel = "Back to browser", onAction = onBack, actionIcon = QtIcons.Public,
+        )
         else LazyColumn(Modifier.fillMaxSize().padding(pad)) {
             items(history, key = { it.id }) { h ->
                 Row(
@@ -146,8 +151,12 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
 fun BookmarksScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val vm = koinViewModel<SitesViewModel>()
     val list by vm.bookmarks.collectAsStateWithLifecycle()
+    val showUndo = rememberUndoSnackbar()
     Scaffold(topBar = { QtTopBar("Saved", onBack) }) { pad ->
-        if (list.isEmpty()) EmptyBox("Nothing saved yet", "Use “Save page” or “Watch later” to keep pages here", Modifier.fillMaxSize().padding(pad))
+        if (list.isEmpty()) EmptyBox(
+            "Nothing saved yet", "Use “Save page” or “Watch later” to keep pages here", Modifier.fillMaxSize().padding(pad),
+            actionLabel = "Back to browser", onAction = onBack, actionIcon = QtIcons.Public,
+        )
         else LazyColumn(Modifier.fillMaxSize().padding(pad)) {
             items(list, key = { it.id }) { b ->
                 Row(
@@ -161,7 +170,10 @@ fun BookmarksScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                         Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                         Text(Urls.host(b.url).orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    QtIconButton(QtIcons.Close, "Remove", { vm.removeBookmark(b.url) })
+                    QtIconButton(QtIcons.Close, "Remove", {
+                        vm.removeBookmark(b.url)
+                        showUndo("Removed from Saved") { vm.restoreBookmark(b.title, b.url) }
+                    })
                 }
             }
         }

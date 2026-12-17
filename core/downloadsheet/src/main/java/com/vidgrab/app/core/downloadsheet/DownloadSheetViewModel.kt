@@ -1,5 +1,7 @@
 package com.vidgrab.app.core.downloadsheet
 
+import com.vidgrab.app.core.common.FriendlyError
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vidgrab.app.core.common.BrowserSession
@@ -150,7 +152,7 @@ class DownloadSheetViewModel(
                         }
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
-                        _ui.value.copy(loading = false, error = e.message ?: "Couldn't load formats")
+                        _ui.value.copy(loading = false, error = FriendlyError.message(e, "Couldn't load download options. Please try again."))
                     }
                 }
             }

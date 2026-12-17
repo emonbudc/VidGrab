@@ -89,6 +89,7 @@ fun rememberGalleryAccess(): Pair<GalleryAccess, () -> Unit> {
 @Composable
 fun GalleryPermissionPrompt(onAllow: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Column(modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(Modifier.size(84.dp).clip(RoundedCornerShape(26.dp)).background(LocalQtExtras.current.brand), contentAlignment = Alignment.Center) {
             Icon(QtIcons.GalleryFilled, null, tint = Color.White, modifier = Modifier.size(42.dp))
@@ -97,11 +98,23 @@ fun GalleryPermissionPrompt(onAllow: () -> Unit, modifier: Modifier = Modifier) 
         Text("See your photos and videos", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(
-            "VidGrab shows them here, grouped by month and folder. They stay on your phone.",
+            "VidGrab shows them here, grouped by month and folder. They stay on your phone — " +
+                "nothing is uploaded, and you can turn this off any time in Settings.",
             style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
         PillButton("Allow access", onClick = onAllow, icon = QtIcons.Gallery)
+        Spacer(Modifier.height(12.dp))
+        // Denied before (Android may not show the prompt again): Settings is the way back (UX-013).
+        PillButton(
+            "Open Settings", onClick = { Permissions.openAppSettings(context) },
+            icon = QtIcons.Settings, secondary = true,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Already said no? Open Settings, then Permissions, and allow Photos and videos.",
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -174,7 +187,7 @@ fun androidx.compose.foundation.layout.RowScope.BarAction(
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, label, tint = color, modifier = Modifier.size(23.dp))
-        Text(label, color = color, fontSize = 11.sp, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 5.dp))
+        Text(label, color = color, fontSize = 12.sp, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 5.dp))
     }
 }
 
@@ -188,6 +201,7 @@ fun rememberDeleteAction(onDeleted: () -> Unit): (List<GalleryMedia>) -> Unit {
     val done by rememberUpdatedState(onDeleted)
     var pending by remember { mutableStateOf<List<GalleryMedia>?>(null) }
     var confirm by remember { mutableStateOf<List<GalleryMedia>?>(null) }
+    var writeDenied by remember { mutableStateOf(false) }
     lateinit var run: (List<GalleryMedia>) -> Unit
     val sender = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         val items = pending
@@ -197,7 +211,7 @@ fun rememberDeleteAction(onDeleted: () -> Unit): (List<GalleryMedia>) -> Unit {
         } else pending = null
     }
     val writePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        if (r.values.all { it }) pending?.let { run(it) }
+        if (r.values.all { it }) pending?.let { run(it) } else { pending = null; writeDenied = true }
     }
     run = { items ->
         pending = items
@@ -212,7 +226,9 @@ fun rememberDeleteAction(onDeleted: () -> Unit): (List<GalleryMedia>) -> Unit {
     confirm?.let { items ->
         ConfirmDialog(
             title = if (items.size == 1) "Delete this item?" else "Delete ${items.size} items?",
-            message = "They will be removed from your phone.",
+            message = "They will be removed from your phone." +
+                if (Permissions.granted(context, Permissions.storageWrite)) ""
+                else " VidGrab will ask for storage permission, which this Android version needs to delete files.",
             confirm = "Delete",
             onConfirm = {
                 pending = items
@@ -221,6 +237,14 @@ fun rememberDeleteAction(onDeleted: () -> Unit): (List<GalleryMedia>) -> Unit {
             onDismiss = { confirm = null },
         )
     }
+    if (writeDenied) ConfirmDialog(
+        title = "Storage permission is off",
+        message = "VidGrab can't delete files without it on this Android version. You can allow it in " +
+            "Settings, under Permissions > Storage, then try again.",
+        confirm = "Open Settings",
+        onConfirm = { Permissions.openAppSettings(context) },
+        onDismiss = { writeDenied = false },
+    )
     return { items ->
         if (items.isNotEmpty()) {
             if (GalleryActions.needsOwnConfirm) confirm = items else run(items)

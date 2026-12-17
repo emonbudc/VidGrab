@@ -1,5 +1,7 @@
 package com.vidgrab.app.feature.video
 
+import com.vidgrab.app.core.common.FriendlyError
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vidgrab.app.core.common.BrowserSession
@@ -294,7 +296,7 @@ class ListPageViewModel(private val media: MediaRepository) : ViewModel() {
                 if (channel) media.channel(url).let { c: ChannelDetails -> ListPageUi(c.item, c.banner, c.description, c.videos.items, false, next = c.videos.nextPage) }
                 else media.playlist(url).let { p: PlaylistDetails -> ListPageUi(p.item, null, null, p.videos.items, false, next = p.videos.nextPage) }
             }.onSuccess { _ui.value = it }
-                .onFailure { e -> _ui.value = ListPageUi(loading = false, error = e.message ?: "Error") }
+                .onFailure { e -> _ui.value = ListPageUi(loading = false, error = FriendlyError.message(e, "Couldn't load this list. Please try again.")) }
         }
     }
 

@@ -99,7 +99,11 @@ class LibraryViewModel(
     }
 
     fun delete(ids: List<Long>) = viewModelScope.launch { downloads.remove(ids) }
+    /** Undo for [delete] of finished files, which only move to the recycle bin. */
+    fun restore(ids: List<Long>) = viewModelScope.launch { library.restore(ids) }
     fun toVault(ids: List<Long>) = viewModelScope.launch { library.setVault(ids, true) }
+    /** Undo for [toVault]. */
+    fun fromVault(ids: List<Long>) = viewModelScope.launch { library.setVault(ids, false) }
     fun rename(id: Long, title: String, done: (Boolean) -> Unit) = viewModelScope.launch { done(library.rename(id, title)) }
     fun pause(id: Long) = downloads.pause(id)
     fun resume(id: Long) = downloads.resume(id)

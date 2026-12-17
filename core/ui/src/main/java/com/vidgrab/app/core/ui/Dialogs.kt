@@ -35,14 +35,36 @@ fun TextInputDialog(
     confirm: String = "OK",
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** Returns an error message for the trimmed value, or null when it is valid (UX-010). */
+    validator: ((String) -> String?)? = null,
+    /** Helper text shown under the field while there is no error. */
+    supportingText: String? = null,
 ) {
     var text by remember { mutableStateOf(initial) }
+    // Only flag the value once the user has changed it, so the dialog never opens already in error.
+    var touched by remember { mutableStateOf(false) }
+    val error = validator?.invoke(text.trim()) ?: if (text.isBlank()) "This can't be empty" else null
+    val showError = touched && error != null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true) },
+        text = {
+            OutlinedTextField(
+                text,
+                { text = it; touched = true },
+                label = { Text(label) },
+                singleLine = true,
+                isError = showError,
+                supportingText = {
+                    when {
+                        showError -> Text(error!!)
+                        supportingText != null -> Text(supportingText)
+                    }
+                },
+            )
+        },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(text.trim()); onDismiss() }) { Text(confirm) }
+            TextButton(enabled = error == null, onClick = { onConfirm(text.trim()); onDismiss() }) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

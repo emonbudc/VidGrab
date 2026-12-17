@@ -91,6 +91,23 @@ The feeds are paged, deduplicated and capped per channel so one creator cannot t
 
 ---
 
+## <img src="https://api.iconify.design/material-symbols:photo-library.svg?color=4f46e5" width="28" height="28" align="center" /> Gallery
+
+<p align="center">
+  <img src="docs/assets/og-cover.jpg" alt="VidGrab cover artwork" width="720" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/vidgrab-logo.png" alt="VidGrab logo" width="360" />
+  <br />
+  <img src="docs/assets/app-icon.png" alt="VidGrab app icon" width="96" height="96" />
+</p>
+
+> The images above are the existing cover artwork, logo and app icon from `docs/assets/` — real
+> device screenshots are still pending and will replace this section when they are captured.
+
+---
+
 ## <img src="https://api.iconify.design/material-symbols:check-circle.svg?color=4f46e5" width="28" height="28" align="center" /> Requirements
 
 - **Android** 7.0 (API 24) or newer. Picture-in-picture requires Android 8.0 (API 26).

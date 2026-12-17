@@ -207,20 +207,38 @@ fun DownloadSettingsScreen(onBack: () -> Unit) {
 fun NotificationSettingsScreen(onBack: () -> Unit) {
     val vm = koinViewModel<SettingsViewModel>()
     val s by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    // Turning a notification on while Android blocks them asks for the permission right away (UX-013);
+    // if it is denied, the banner below explains the Settings path.
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    fun requestNotificationsIfNeeded(enabling: Boolean) {
+        if (!enabling || Permissions.notifications.isEmpty()) return
+        if (!Permissions.granted(context, Permissions.notifications)) {
+            notificationLauncher.launch(Permissions.notifications)
+        }
+    }
     Scaffold(topBar = { QtTopBar("Notifications", onBack) }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             NotificationPermissionBanner()
             GroupLabel("Download notifications")
             QtCard {
-                SwitchRow("Download progress", "Notify me of download progress", s.notifyProgress, QtIcons.Downloading) { v -> vm.update { it.copy(notifyProgress = v) } }
+                SwitchRow("Download progress", "Notify me of download progress", s.notifyProgress, QtIcons.Downloading) { v ->
+                    requestNotificationsIfNeeded(v); vm.update { it.copy(notifyProgress = v) }
+                }
                 RowDivider()
-                SwitchRow("Download completed", "Notify me when download is complete", s.notifyCompleted, QtIcons.CheckCircle) { v -> vm.update { it.copy(notifyCompleted = v) } }
+                SwitchRow("Download completed", "Notify me when download is complete", s.notifyCompleted, QtIcons.CheckCircle) { v ->
+                    requestNotificationsIfNeeded(v); vm.update { it.copy(notifyCompleted = v) }
+                }
             }
             GroupLabel("Push notifications")
             QtCard {
-                SwitchRow("Recommended content", "Notify me of videos and music I might like", s.notifyRecommended, QtIcons.Star) { v -> vm.update { it.copy(notifyRecommended = v) } }
+                SwitchRow("Recommended content", "Notify me of videos and music I might like", s.notifyRecommended, QtIcons.Star) { v ->
+                    requestNotificationsIfNeeded(v); vm.update { it.copy(notifyRecommended = v) }
+                }
                 RowDivider()
-                SwitchRow("Tool notifications", "Notify me when new tools are released", s.notifyTools, QtIcons.Bolt) { v -> vm.update { it.copy(notifyTools = v) } }
+                SwitchRow("Tool notifications", "Notify me when new tools are released", s.notifyTools, QtIcons.Bolt) { v ->
+                    requestNotificationsIfNeeded(v); vm.update { it.copy(notifyTools = v) }
+                }
             }
         }
     }
@@ -249,13 +267,17 @@ fun NotificationPermissionBanner() {
         androidx.compose.material3.Icon(QtIcons.Notifications, null, tint = MaterialTheme.colorScheme.error)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text("Notifications are off", style = MaterialTheme.typography.titleSmall)
-            Text("Allow them to see download progress", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "Android is blocking VidGrab notifications, so download progress and completion alerts " +
+                    "won't show even with the switches below on. Allow notifications in system settings to fix it.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         TextButton(onClick = {
             context.startActivity(
                 android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
             )
-        }) { Text("Allow") }
+        }) { Text("Open settings") }
     }
 }

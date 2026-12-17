@@ -310,7 +310,7 @@ fun BrowserScreen(
                         modifier = Modifier.rotate(180f), enabled = ui.canGoForward, size = 40.dp, iconSize = 20.dp,
                     )
                 } else if (!isTab && ui.canGoBack) {
-                    QtIconButton(QtIcons.ArrowBack, "Back", { webView?.goBack() }, size = 40.dp, iconSize = 20.dp)
+                    QtIconButton(QtIcons.ArrowBack, "Back", { webView?.goBack() }, size = 44.dp, iconSize = 20.dp)
                 }
                 if (editing) {
                     TextField(
@@ -354,10 +354,10 @@ fun BrowserScreen(
                             color = if (home) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f).padding(start = 10.dp),
                         )
-                        if (!home) QtIconButton(QtIcons.Refresh, "Reload", { webView?.reload() }, size = 34.dp, iconSize = 18.dp)
+                        if (!home) QtIconButton(QtIcons.Refresh, "Reload", { webView?.reload() }, size = 44.dp, iconSize = 18.dp)
                     }
                 }
-                if (isTab && !home) QtIconButton(QtIcons.Home, "Home", { goHome() }, size = 40.dp, iconSize = 20.dp)
+                if (isTab && !home) QtIconButton(QtIcons.Home, "Home", { goHome() }, size = 44.dp, iconSize = 20.dp)
                 Box {
                     QtIconButton(QtIcons.MoreVert, "More", { menu = true })
                     DropdownMenu(menu, { menu = false }) {

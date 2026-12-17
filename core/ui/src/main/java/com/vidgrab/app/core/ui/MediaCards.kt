@@ -94,7 +94,7 @@ fun BoxScope.CornerLabel(text: String, modifier: Modifier = Modifier, live: Bool
             text,
             color = Color(0xFFE7E9EE),
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
+            fontSize = 12.sp,
             letterSpacing = 0.4.sp,
         )
     }
@@ -215,7 +215,7 @@ private fun BoxScope.FeedDurationBadge(text: String, live: Boolean) {
             Text(
                 text,
                 color = Color.White,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 lineHeight = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace,

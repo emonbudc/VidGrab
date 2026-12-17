@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -220,7 +221,8 @@ fun MoreSheet(
                 Row(Modifier.fillMaxWidth()) {
                     row.forEach { a ->
                         Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).pressable(onClick = a.onClick).padding(vertical = 10.dp),
+                            Modifier.weight(1f).then(a.testTag?.let { Modifier.testTag(it) } ?: Modifier)
+                                .clip(RoundedCornerShape(14.dp)).pressable(onClick = a.onClick).padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Icon(a.icon, null, tint = Color.White, modifier = Modifier.size(24.dp))
@@ -236,7 +238,7 @@ fun MoreSheet(
     }
 }
 
-data class SheetAction(val icon: ImageVector, val label: String, val onClick: () -> Unit)
+data class SheetAction(val icon: ImageVector, val label: String, val testTag: String? = null, val onClick: () -> Unit)
 
 fun modeIcon(mode: PlayMode) = when (mode) {
     PlayMode.REPEAT_ALL -> QtIcons.PRepeat

@@ -71,6 +71,7 @@ import com.vidgrab.app.core.model.DownloadTask
 import com.vidgrab.app.core.ui.ConfirmDialog
 import com.vidgrab.app.core.ui.EmptyBox
 import com.vidgrab.app.core.ui.TextInputDialog
+import com.vidgrab.app.core.ui.rememberUndoSnackbar
 import org.koin.compose.viewmodel.koinViewModel
 import java.io.File
 
@@ -93,6 +94,9 @@ fun LibraryScreen(
     var renameFor by remember { mutableStateOf<DownloadTask?>(null) }
     var confirmDelete by remember { mutableStateOf<List<Long>?>(null) }
     var filterOpen by remember { mutableStateOf(false) }
+    var showMediaExplanation by remember { mutableStateOf(false) }
+    var mediaDenied by remember { mutableStateOf(false) }
+    val showUndo = rememberUndoSnackbar()
 
     // Re-import files from the download folder; needs media read access after a reinstall (Android 11+).
     val scan = {
@@ -102,10 +106,19 @@ fun LibraryScreen(
     }
     val mediaLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
-    ) { scan() }
+    ) {
+        if (com.vidgrab.app.core.common.Permissions.mediaUsable(context)) {
+            mediaDenied = false
+            scan()
+        } else mediaDenied = true
+    }
 
     // Files deleted by another app while VidGrab was away drop out of the list.
-    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { vm.recheckFiles(); onPauseOrDispose { } }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        vm.recheckFiles()
+        if (com.vidgrab.app.core.common.Permissions.mediaUsable(context)) mediaDenied = false
+        onPauseOrDispose { }
+    }
 
     BackHandler(selection != null || searching) { selection = null; searching = false; vm.query.value = "" }
 
@@ -123,18 +136,33 @@ fun LibraryScreen(
                     QtIconButton(QtIcons.SelectAll, "Select all", { selection = if (s.size == ui.done.size) emptySet() else ui.done.map { it.id }.toSet() })
                     QtIconButton(QtIcons.Share, "Share", { FileActions.share(context, ui.done.filter { it.id in s }) }, enabled = s.isNotEmpty())
                     QtIconButton(QtIcons.Lock, "Vault", {
-                        vm.toVault(s.toList()); selection = null
-                        Toast.makeText(context, "Moved to vault", Toast.LENGTH_SHORT).show()
+                        val ids = s.toList()
+                        vm.toVault(ids); selection = null
+                        showUndo(if (ids.size == 1) "Moved to Vault" else "${ids.size} files moved to Vault") { vm.fromVault(ids) }
                     }, enabled = s.isNotEmpty())
                     QtIconButton(QtIcons.Delete, "Delete", { confirmDelete = s.toList() }, enabled = s.isNotEmpty(), tint = MaterialTheme.colorScheme.error)
                 }
                 2 -> {
                     val q by vm.query.collectAsStateWithLifecycle()
-                    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val noMatches = q.isNotBlank() && ui.loaded && ui.done.isEmpty()
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         QtIconButton(QtIcons.ArrowBack, "Back", { searching = false; vm.query.value = "" })
                         TextField(
                             q, { vm.query.value = it }, Modifier.weight(1f).padding(end = 8.dp), placeholder = { Text("Search downloads") }, singleLine = true,
+                            isError = noMatches,
+                            supportingText = {
+                                when {
+                                    noMatches -> Text("No downloads match \"$q\"")
+                                    q.isNotBlank() -> Text("${ui.done.size} match${if (ui.done.size == 1) "" else "es"}")
+                                }
+                            },
                             leadingIcon = { Icon(QtIcons.Search, null, Modifier.size(20.dp)) },
+                            trailingIcon = {
+                                if (q.isNotEmpty()) QtIconButton(QtIcons.Close, "Clear search", { vm.query.value = "" }, size = 44.dp, iconSize = 18.dp)
+                            },
                             colors = TextFieldDefaults.colors(
                                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -187,7 +215,7 @@ fun LibraryScreen(
                             color = signalInk(QtColors.LiveMint),
                             modifier = Modifier.padding(end = 8.dp),
                         )
-                        QtIconButton(QtIcons.ChevronRight, "All downloads", onOpenDownloading, size = 38.dp, iconSize = 20.dp)
+                        QtIconButton(QtIcons.ChevronRight, "All downloads", onOpenDownloading, size = 44.dp, iconSize = 20.dp)
                     }
                 }
                 items(ui.active, key = { "active-${it.id}" }) { task ->
@@ -223,7 +251,7 @@ fun LibraryScreen(
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
-                    QtIconButton(QtIcons.BookmarkBorder, "Watch later", onOpenSaved, size = 38.dp, iconSize = 20.dp)
+                    QtIconButton(QtIcons.BookmarkBorder, "Watch later", onOpenSaved, size = 44.dp, iconSize = 20.dp)
                     Box {
                         QtIconButton(
                             QtIcons.FilterList, "Filter", { filterOpen = true }, size = 38.dp, iconSize = 20.dp,
@@ -238,24 +266,47 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    QtIconButton(QtIcons.Search, "Search", { searching = true }, size = 38.dp, iconSize = 20.dp)
+                    QtIconButton(QtIcons.Search, "Search", { searching = true }, size = 44.dp, iconSize = 20.dp)
                     QtIconButton(QtIcons.DeleteSweep, "Delete all", {
                         if (ui.done.isNotEmpty()) confirmDelete = ui.done.map { it.id }
                     }, size = 38.dp, iconSize = 20.dp)
                 }
             }
             if (ui.loaded && ui.done.isEmpty()) item {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmptyBox(
-                        if (ui.query.isNotBlank()) "No matches" else "No downloads yet",
-                        if (ui.query.isNotBlank()) "Try another name" else "Videos and music you download appear here",
-                        Modifier.fillMaxWidth().padding(top = 48.dp), QtIcons.VideoLibrary,
+                when {
+                    ui.query.isNotBlank() -> EmptyBox(
+                        "No matches", "Try another name, or clear the search to see everything",
+                        Modifier.fillMaxWidth().padding(top = 48.dp), QtIcons.Search,
+                        actionLabel = "Clear search",
+                        onAction = { vm.query.value = ""; searching = false },
+                        actionIcon = QtIcons.Close,
                     )
-                    if (ui.query.isBlank() && ui.filter == LibraryFilter.ALL) com.vidgrab.app.core.designsystem.PillButton(
-                        "Find my downloads", onClick = {
+                    ui.filter != LibraryFilter.ALL -> EmptyBox(
+                        "Nothing in ${ui.filter.label}", "Downloads of other types are still in your library",
+                        Modifier.fillMaxWidth().padding(top = 48.dp), QtIcons.FilterList,
+                        actionLabel = "Show all downloads",
+                        onAction = { vm.filter.value = LibraryFilter.ALL },
+                        actionIcon = QtIcons.VideoLibrary,
+                    )
+                    mediaDenied -> EmptyBox(
+                        "Media access is off",
+                        "VidGrab needs access to your media to find files already in your download folder. " +
+                            "You can allow it in Settings, under Permissions.",
+                        Modifier.fillMaxWidth().padding(top = 48.dp), QtIcons.Lock,
+                        actionLabel = "Open Settings",
+                        onAction = { com.vidgrab.app.core.common.Permissions.openAppSettings(context) },
+                        actionIcon = QtIcons.Settings,
+                    )
+                    else -> EmptyBox(
+                        "No downloads yet",
+                        "Videos and music you download appear here. Already have files from before? Find them on this phone.",
+                        Modifier.fillMaxWidth().padding(top = 48.dp), QtIcons.VideoLibrary,
+                        actionLabel = "Find my downloads",
+                        onAction = {
                             if (com.vidgrab.app.core.common.Permissions.mediaUsable(context)) scan()
-                            else mediaLauncher.launch(com.vidgrab.app.core.common.Permissions.mediaRead)
-                        }, icon = QtIcons.Search, secondary = true,
+                            else showMediaExplanation = true
+                        },
+                        actionIcon = QtIcons.Search,
                     )
                 }
             }
@@ -280,7 +331,10 @@ fun LibraryScreen(
         ItemMenu(
             task,
             onDismiss = { menuFor = null },
-            onVault = { vm.toVault(listOf(task.id)); Toast.makeText(context, "Moved to vault", Toast.LENGTH_SHORT).show() },
+            onVault = {
+                vm.toVault(listOf(task.id))
+                showUndo("Moved to Vault") { vm.fromVault(listOf(task.id)) }
+            },
             onConvert = {
                 Toast.makeText(context, "Converting…", Toast.LENGTH_SHORT).show()
                 vm.convertToAudio(task) { ok -> Toast.makeText(context, if (ok) "Saved as audio" else "Conversion failed", Toast.LENGTH_SHORT).show() }
@@ -294,19 +348,49 @@ fun LibraryScreen(
         )
     }
     renameFor?.let { task ->
-        TextInputDialog("Rename", task.title, "File name", "Save", onConfirm = { name ->
-            vm.rename(task.id, name) { ok -> if (!ok) Toast.makeText(context, "Couldn't rename", Toast.LENGTH_SHORT).show() }
-        }, onDismiss = { renameFor = null })
+        TextInputDialog(
+            "Rename", task.title, "File name", "Save",
+            onConfirm = { name ->
+                vm.rename(task.id, name) { ok -> if (!ok) Toast.makeText(context, "Couldn't rename", Toast.LENGTH_SHORT).show() }
+            },
+            onDismiss = { renameFor = null },
+            validator = { name ->
+                when {
+                    name.isBlank() -> "Enter a file name"
+                    name.any { it in "\\/:*?\"<>|" } -> "File names can't contain \\ / : * ? \" < > |"
+                    name.startsWith(".") -> "File names can't start with a dot"
+                    else -> null
+                }
+            },
+            supportingText = "The file keeps its original extension",
+        )
     }
     confirmDelete?.let { ids ->
+        // Only finished files go to the recycle bin; cancelling an active download removes it for good,
+        // so Undo is offered only when every file can actually be restored.
+        val undoable = ids.isNotEmpty() && ids.all { id -> ui.done.any { it.id == id } }
         ConfirmDialog(
             "Delete ${if (ids.size > 1) "${ids.size} files" else "file"}?",
-            "Deleted files stay in the recycle bin for 30 days.",
+            if (undoable) "Deleted files stay in the recycle bin for 30 days."
+            else "This download will be cancelled and its partial file removed.",
             "Delete",
-            onConfirm = { vm.delete(ids); selection = null },
+            onConfirm = {
+                vm.delete(ids); selection = null
+                if (undoable) showUndo(
+                    if (ids.size == 1) "File deleted" else "${ids.size} files deleted",
+                ) { vm.restore(ids) }
+            },
             onDismiss = { confirmDelete = null },
         )
     }
+    if (showMediaExplanation) ConfirmDialog(
+        "Find your existing downloads?",
+        "VidGrab needs access to photos, videos and audio on this phone to look for files already in " +
+            "your download folder, for example after reinstalling. Nothing leaves your phone.",
+        "Continue",
+        onConfirm = { mediaLauncher.launch(com.vidgrab.app.core.common.Permissions.mediaRead) },
+        onDismiss = { showMediaExplanation = false },
+    )
 }
 
 /** Thin brand progress bar used for both active downloads and watched progress. */

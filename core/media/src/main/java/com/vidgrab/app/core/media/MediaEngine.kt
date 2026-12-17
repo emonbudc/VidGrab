@@ -1,5 +1,7 @@
 package com.vidgrab.app.core.media
 
+import com.vidgrab.app.core.common.FriendlyError
+
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
@@ -217,7 +219,7 @@ class MediaEngine private constructor(private val context: Context) {
         latchedError = null
         _snapshot.value = MediaSnapshot(speed = speed, timeMs = startMs.coerceAtLeast(0))
         val source = runCatching { buildSource(item, selectedSubtitle) }.getOrElse { error ->
-            _snapshot.value = MediaSnapshot(error = error.message ?: "The video can't be played.")
+            _snapshot.value = MediaSnapshot(error = FriendlyError.message(error, "This video can't be played. Please try again."))
             return
         }
         runCatching {
@@ -231,7 +233,7 @@ class MediaEngine private constructor(private val context: Context) {
             p.prepare()
             p.playWhenReady = true
         }.onFailure { error ->
-            _snapshot.value = MediaSnapshot(error = error.message ?: "The video can't be played.")
+            _snapshot.value = MediaSnapshot(error = FriendlyError.message(error, "This video can't be played. Please try again."))
         }
     }
 

@@ -1,5 +1,7 @@
 package com.vidgrab.app.core.update
 
+import com.vidgrab.app.core.common.FriendlyError
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -208,7 +210,7 @@ class UpdateManager(
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "update failed", e)
-                _state.value = UpdateState.Failed(info, e.message ?: "Update failed")
+                _state.value = UpdateState.Failed(info, FriendlyError.message(e, "Update failed. Please try again."))
                 _promptVisible.value = true
             }
         }

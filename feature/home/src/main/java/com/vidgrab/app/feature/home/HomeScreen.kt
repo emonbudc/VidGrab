@@ -176,8 +176,11 @@ private fun HomeFeed(
         ui.error != null && ui.items.isEmpty() -> ErrorBox(ui.error!!, { vm.loadFeed(false) }, modifier)
         ui.items.isEmpty() -> EmptyBox(
             "Nothing here yet",
-            "Try another category or pull down to refresh.",
+            "Try another category, pull down to refresh, or search for something to watch.",
             modifier,
+            actionLabel = "Search videos",
+            onAction = { actions.openSearch("") },
+            actionIcon = QtIcons.Search,
         )
         else -> PullToRefreshBox(
             isRefreshing = ui.refreshing,

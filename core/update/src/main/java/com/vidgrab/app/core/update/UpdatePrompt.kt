@@ -203,7 +203,7 @@ private fun VersionRoute(current: String, next: String, modifier: Modifier = Mod
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("INSTALLED", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            Text("INSTALLED", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 "v" + current.ifBlank { "current" },
                 style = MaterialTheme.typography.bodyLarge,
@@ -213,7 +213,7 @@ private fun VersionRoute(current: String, next: String, modifier: Modifier = Mod
         }
         Icon(QtIcons.ChevronRight, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-            Text("AVAILABLE", style = MaterialTheme.typography.labelSmall, color = cs.primary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            Text("AVAILABLE", style = MaterialTheme.typography.labelSmall, color = cs.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 "v$next",
                 style = MaterialTheme.typography.bodyLarge,

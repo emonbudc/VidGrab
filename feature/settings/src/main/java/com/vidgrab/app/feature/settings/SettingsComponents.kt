@@ -49,10 +49,11 @@ fun NavRow(
     summary: String? = null,
     trailing: String? = null,
     tint: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 62.dp).pressable(scaleDown = 0.985f, onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
+        modifier.fillMaxWidth().heightIn(min = 62.dp).pressable(scaleDown = 0.985f, onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) IconTile(icon, tint = tint, size = 36.dp)
@@ -77,9 +78,12 @@ fun NavRow(
 }
 
 @Composable
-fun SwitchRow(title: String, summary: String?, checked: Boolean, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
+fun SwitchRow(
+    title: String, summary: String?, checked: Boolean, icon: ImageVector? = null,
+    modifier: Modifier = Modifier, onChange: (Boolean) -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 62.dp).pressable(scaleDown = 0.985f, onClick = { onChange(!checked) })
+        modifier.fillMaxWidth().heightIn(min = 62.dp).pressable(scaleDown = 0.985f, onClick = { onChange(!checked) })
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

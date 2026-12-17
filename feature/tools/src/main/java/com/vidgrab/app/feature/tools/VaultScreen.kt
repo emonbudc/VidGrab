@@ -50,6 +50,7 @@ import com.vidgrab.app.core.model.ContentType
 import com.vidgrab.app.core.model.DownloadTask
 import com.vidgrab.app.core.ui.EmptyBox
 import com.vidgrab.app.core.ui.LoadingBox
+import com.vidgrab.app.core.ui.rememberUndoSnackbar
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -76,6 +77,7 @@ private fun VaultContent(vm: VaultViewModel, onOpenPlayer: () -> Unit) {
     val items by vm.items.collectAsStateWithLifecycle()
     var tab by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf<DownloadTask?>(null) }
+    val showUndo = rememberUndoSnackbar()
     val types = listOf(ContentType.VIDEO, ContentType.AUDIO, ContentType.IMAGE)
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -98,7 +100,10 @@ private fun VaultContent(vm: VaultViewModel, onOpenPlayer: () -> Unit) {
                         Text(Format.bytes(t.totalBytes), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    QtIconButton(QtIcons.LockOpen, "Move out of vault", { vm.unlockItems(listOf(t.id)) })
+                    QtIconButton(QtIcons.LockOpen, "Move out of vault", {
+                        vm.unlockItems(listOf(t.id))
+                        showUndo("Moved out of Vault") { vm.lockItems(listOf(t.id)) }
+                    })
                 }
             }
         }
@@ -108,9 +113,17 @@ private fun VaultContent(vm: VaultViewModel, onOpenPlayer: () -> Unit) {
             onDismissRequest = { menu = null },
             title = { Text(t.title, maxLines = 2) },
             text = { Text("Move this file back to Downloads, or delete it?") },
-            confirmButton = { TextButton(onClick = { vm.unlockItems(listOf(t.id)); menu = null }) { Text("Unlock") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.unlockItems(listOf(t.id)); menu = null
+                    showUndo("Moved out of Vault") { vm.lockItems(listOf(t.id)) }
+                }) { Text("Unlock") }
+            },
             dismissButton = {
-                TextButton(onClick = { vm.delete(listOf(t.id)); menu = null }) {
+                TextButton(onClick = {
+                    vm.delete(listOf(t.id)); menu = null
+                    showUndo("File deleted") { vm.restore(listOf(t.id)) }
+                }) {
                     Icon(QtIcons.Delete, null); Text("Delete")
                 }
             },
@@ -141,13 +154,37 @@ fun PinPad(
             }
         }
     }
+    // The keypad has no text field, so the error/supporting text under the title is its validation
+    // feedback (UX-010): red message plus red dots while in error, helper text otherwise.
+    val pinError = mismatch ?: error
     Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(QtIcons.Lock, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(
+            QtIcons.Lock, null, Modifier.size(48.dp),
+            tint = if (pinError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        )
         Text(if (confirmStep && first != null) "Confirm your PIN" else title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-        Text(mismatch ?: error ?: " ", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Text(
+            pinError ?: when {
+                confirmStep && first != null -> "Enter the same 4-digit PIN again"
+                confirmStep -> "Choose a 4-digit PIN. You'll need it every time you open Vault."
+                else -> "Enter your 4-digit PIN"
+            },
+            color = if (pinError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp),
+        )
         Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             repeat(4) { i ->
-                Box(Modifier.size(16.dp).clip(CircleShape).background(if (i < entered.length) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant))
+                Box(
+                    Modifier.size(16.dp).clip(CircleShape).background(
+                        when {
+                            i < entered.length && pinError != null -> MaterialTheme.colorScheme.error
+                            i < entered.length -> MaterialTheme.colorScheme.primary
+                            pinError != null -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ),
+                )
             }
         }
         listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("", "0", "<")).forEach { row ->
@@ -156,7 +193,9 @@ fun PinPad(
                     Box(
                         Modifier.size(72.dp).clip(CircleShape)
                             .background(if (k.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .combinedClickable(enabled = k.isNotEmpty(), onClick = { if (k == "<") entered = entered.dropLast(1) else press(k) }),
+                            .combinedClickable(enabled = k.isNotEmpty(), onClick = {
+                                if (k == "<") { entered = entered.dropLast(1); mismatch = null } else press(k)
+                            }),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (k == "<") Icon(QtIcons.Backspace, "Delete")

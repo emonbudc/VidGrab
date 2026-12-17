@@ -90,7 +90,7 @@ internal fun rememberBasicGestures(
             override val holding get() = f.holding
             override fun onTap() = tap()
             override fun onDoubleTap(zone: TapZone) {
-                if (!prefs.gestureDoubleTap) return tap()
+                if (!prefs.doubleTapGestureOn) return tap()
                 val step = prefs.seekStepSec * 1000L
                 when (zone) {
                     TapZone.LEFT -> controller.seekBy(-step)
@@ -104,7 +104,7 @@ internal fun rememberBasicGestures(
                 f.doubleTapAt = System.nanoTime()
             }
             override fun onHoldStart(position: Offset, size: IntSize) {
-                if (!prefs.gestureHoldSpeed) return
+                if (!prefs.holdSpeedGestureOn) return
                 holdPrevious = controller.state.value.speed
                 controller.setSpeed(prefs.holdSpeed)
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -117,7 +117,7 @@ internal fun rememberBasicGestures(
                 f.holding = false
             }
             override fun onVerticalStart(left: Boolean) {
-                verticalOff = if (left) !prefs.gestureBrightness || window == null else !prefs.gestureVolume
+                verticalOff = if (left) !prefs.brightnessGestureOn || window == null else !prefs.volumeGestureOn
                 if (verticalOff) return
                 level = if (left) {
                     window?.attributes?.screenBrightness?.takeIf { it >= 0 }
@@ -138,7 +138,7 @@ internal fun rememberBasicGestures(
                 f.level = left to level
             }
             override fun onSeekStart() {
-                seekOff = !prefs.gestureSeek || duration <= 0
+                seekOff = !prefs.seekGestureOn || duration <= 0
                 if (seekOff) return
                 seekBase = controller.currentPositionMs
                 seekAcc = 0f

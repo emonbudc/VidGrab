@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,7 +67,10 @@ fun DownloadingScreen(onBack: () -> Unit) {
             }
         }
     }) { pad ->
-        if (active.isEmpty()) EmptyBox("Nothing downloading", "Finished files are in Downloads", Modifier.fillMaxSize().padding(pad))
+        if (active.isEmpty()) EmptyBox(
+            "Nothing downloading", "Finished files are in Downloads", Modifier.fillMaxSize().padding(pad),
+            actionLabel = "Go to Downloads", onAction = onBack, actionIcon = QtIcons.DownloadDone,
+        )
         else LazyColumn(
             Modifier.fillMaxSize().padding(pad),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -127,7 +134,7 @@ fun DownloadCard(
                 Text(
                     statusText(t, speed), style = MaterialTheme.typography.labelSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (failed) cs.error else cs.onSurfaceVariant, modifier = Modifier.weight(1f),
+                    color = if (failed) cs.error else cs.onSurfaceVariant, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite; stateDescription = statusText(t, speed) },
                 )
                 if (!failed && t.status != DownloadStatus.MERGING) Text(
                     "${(t.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall,
@@ -138,15 +145,15 @@ fun DownloadCard(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             when (t.status) {
                 DownloadStatus.RUNNING, DownloadStatus.QUEUED, DownloadStatus.WAITING_NETWORK ->
-                    QtIconButton(QtIcons.Pause, "Pause", onPause, tint = cs.primary, container = cs.primaryContainer, size = 38.dp, iconSize = 19.dp)
+                    QtIconButton(QtIcons.Pause, "Pause", onPause, tint = cs.primary, container = cs.primaryContainer, size = 44.dp, iconSize = 19.dp)
                 DownloadStatus.PAUSED ->
-                    QtIconButton(QtIcons.Play, "Resume", onResume, tint = cs.primary, container = cs.primaryContainer, size = 38.dp, iconSize = 19.dp)
+                    QtIconButton(QtIcons.Play, "Resume", onResume, tint = cs.primary, container = cs.primaryContainer, size = 44.dp, iconSize = 19.dp)
                 DownloadStatus.FAILED ->
-                    QtIconButton(QtIcons.Refresh, "Retry", onResume, tint = cs.error, container = cs.error.copy(alpha = 0.12f), size = 38.dp, iconSize = 19.dp)
+                    QtIconButton(QtIcons.Refresh, "Retry", onResume, tint = cs.error, container = cs.error.copy(alpha = 0.12f), size = 44.dp, iconSize = 19.dp)
                 else -> Spacer(Modifier.size(38.dp))
             }
             Spacer(Modifier.height(6.dp))
-            QtIconButton(QtIcons.Close, "Cancel", onCancel, tint = cs.onSurfaceVariant, size = 32.dp, iconSize = 16.dp)
+            QtIconButton(QtIcons.Close, "Cancel", onCancel, tint = cs.onSurfaceVariant, size = 44.dp, iconSize = 16.dp)
         }
     }
 }

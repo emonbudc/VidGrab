@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vidgrab.app.core.designsystem.icon.BrandIcons
@@ -47,6 +48,7 @@ class SettingsActions(
     val sites: () -> Unit,
     val accounts: () -> Unit,
     val about: () -> Unit,
+    val onboarding: () -> Unit,
 )
 
 
@@ -155,6 +157,12 @@ fun SettingsScreen(actions: SettingsActions) {
                 }
                 RowDivider()
                 NavRow(QtIcons.Downloading, "Check for updates", updateSummary) { updates.checkOrShow() }
+                RowDivider()
+                NavRow(
+                    QtIcons.Help, "Getting started", "See the 3-step intro again",
+                    modifier = androidx.compose.ui.Modifier.testTag("settings_getting_started"),
+                    onClick = actions.onboarding,
+                )
                 RowDivider()
                 NavRow(QtIcons.Info, "About", trailing = "v" + appVersion(context), onClick = actions.about)
             }

@@ -55,11 +55,18 @@ data class AppSettings(
     val seekStepSec: Int = 10,
     /** Speed while a finger holds the video. */
     val holdSpeed: Float = 2f,
+    /** Master switch for every player gesture; the per-gesture switches below only apply while this is on. */
+    val playerGestures: Boolean = true,
     val gestureBrightness: Boolean = true,
     val gestureVolume: Boolean = true,
     val gestureSeek: Boolean = true,
     val gestureHoldSpeed: Boolean = true,
     val gestureDoubleTap: Boolean = true,
+    /**
+     * The 3-step first-run intro has been seen. Defaults to true so nothing shows before the stored
+     * settings load; the data store resolves a missing flag (fresh install vs existing user) on read.
+     */
+    val onboardingSeen: Boolean = true,
     val videoEndMode: VideoEndMode = VideoEndMode.REPEAT_ONE,
     val keepScreenOn: Boolean = true,
     /** A video's sound keeps playing after leaving the app when it doesn't go to picture-in-picture. */
@@ -76,7 +83,20 @@ data class AppSettings(
     val autoShowSubtitles: Boolean = true,
     /** Crash reports + anonymous usage stats (official builds only). */
     val analyticsEnabled: Boolean = true,
-)
+) {
+    // Effective gesture switches: the master switch wins over each individual one.
+    val brightnessGestureOn: Boolean get() = playerGestures && gestureBrightness
+    val volumeGestureOn: Boolean get() = playerGestures && gestureVolume
+    val seekGestureOn: Boolean get() = playerGestures && gestureSeek
+    val holdSpeedGestureOn: Boolean get() = playerGestures && gestureHoldSpeed
+    val doubleTapGestureOn: Boolean get() = playerGestures && gestureDoubleTap
+}
+
+/**
+ * Resolves the first-run intro flag when it was never stored: an install with any saved settings is an
+ * existing user and counts as seen; a completely empty store is a fresh install and gets the intro.
+ */
+fun onboardingSeenFor(hasExistingData: Boolean, stored: Boolean?): Boolean = stored ?: hasExistingData
 
 data class Site(
     val id: Long = 0,

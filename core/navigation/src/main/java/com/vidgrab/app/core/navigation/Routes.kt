@@ -15,6 +15,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class ChannelRoute(val url: String)
 @Serializable data class PlaylistRoute(val url: String)
 @Serializable data class HowToRoute(val platform: String)
+/** The 3-step first-run intro; also reachable later from Settings → Getting started. */
+@Serializable data class OnboardingRoute(val fromSettings: Boolean = false)
 
 // Browser
 /** [autoDownload]: open the download sheet by itself once the page's video is found (pasted/shared links). */

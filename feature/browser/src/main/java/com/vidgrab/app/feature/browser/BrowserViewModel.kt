@@ -292,4 +292,6 @@ class SitesViewModel(private val repo: BrowserRepository) : ViewModel() {
     fun deleteHistory(id: Long) = viewModelScope.launch { repo.deleteHistory(id) }
     fun clearHistory() = viewModelScope.launch { repo.clearHistory() }
     fun removeBookmark(url: String) = viewModelScope.launch { repo.removeBookmark(url) }
+    /** Undo for [removeBookmark]. */
+    fun restoreBookmark(title: String, url: String) = viewModelScope.launch { repo.toggleBookmark(title, url) }
 }

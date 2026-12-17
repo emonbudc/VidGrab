@@ -361,6 +361,15 @@ fun GalleryPlayerScreen(mediaId: Long, onBack: () -> Unit) {
                 onCustomTimer = { customTimer = true },
                 onMode = { vm.setMode(it); say(it.toast) },
                 actions = buildList {
+                    // Button alternatives to the skip and volume gestures (portrait has no skip buttons).
+                    add(SheetAction(QtIcons.PReplay10, "Skip back", "gallery_skip_back") {
+                        controller.seekBy(-controller.prefs.seekStepSec * 1000L)
+                    })
+                    add(SheetAction(QtIcons.PForward10, "Skip forward", "gallery_skip_forward") {
+                        controller.seekBy(controller.prefs.seekStepSec * 1000L)
+                    })
+                    add(SheetAction(QtIcons.PMute, "Volume down", "gallery_volume_down") { stepStreamVolume(context, -1) })
+                    add(SheetAction(QtIcons.PVolume, "Volume up", "gallery_volume_up") { stepStreamVolume(context, 1) })
                     add(SheetAction(QtIcons.PAudioTrack, "Audio Track") { pushSheet(Sheet.AUDIO_TRACK) })
                     add(SheetAction(QtIcons.PEqualizer, "Equalizer") { pushSheet(Sheet.EQUALIZER) })
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(
@@ -602,7 +611,7 @@ private fun rememberGestureHandler(
             override fun onTap() = tap()
             override fun onDoubleTap(zone: TapZone) {
                 // Settings → Player → Gestures: without double tap, a second tap is just another tap.
-                if (!controller.prefs.gestureDoubleTap) return tap()
+                if (!controller.prefs.doubleTapGestureOn) return tap()
                 val step = controller.prefs.seekStepSec * 1000L
                 when (zone) {
                     TapZone.LEFT -> controller.seekBy(-step)
@@ -614,7 +623,7 @@ private fun rememberGestureHandler(
             }
             override val holding get() = f.holding
             override fun onHoldStart(position: Offset, size: IntSize) {
-                if (!controller.prefs.gestureHoldSpeed) return
+                if (!controller.prefs.holdSpeedGestureOn) return
                 holdPrevious = controller.state.value.speed
                 // Right third: the system player's speed list, starting at the row under the finger. Elsewhere: 2.0X.
                 f.picker = position.x > size.width * 2f / 3f
@@ -642,7 +651,7 @@ private fun rememberGestureHandler(
                 f.picker = false
             }
             override fun onVerticalStart(left: Boolean) {
-                verticalOff = if (left) !controller.prefs.gestureBrightness else !controller.prefs.gestureVolume
+                verticalOff = if (left) !controller.prefs.brightnessGestureOn else !controller.prefs.volumeGestureOn
                 if (verticalOff) return
                 level = if (left) {
                     window?.attributes?.screenBrightness?.takeIf { it >= 0 }
@@ -663,7 +672,7 @@ private fun rememberGestureHandler(
                 f.level = left to level
             }
             override fun onSeekStart() {
-                seekOff = !controller.prefs.gestureSeek
+                seekOff = !controller.prefs.seekGestureOn
                 if (seekOff) return
                 seekBase = controller.currentPositionMs
                 seekAcc = 0f
@@ -811,4 +820,12 @@ private fun PlaybackErrorCard(
             ) { Text("Open with…", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
+}
+
+/** One step of device stream volume, the button alternative to the volume swipe. */
+private fun stepStreamVolume(context: Context, delta: Int) {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    val target = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + delta).coerceIn(0, max)
+    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
 }

@@ -50,13 +50,36 @@ fun ErrorBox(message: String, onRetry: (() -> Unit)?, modifier: Modifier = Modif
     MessageBox(QtIcons.CloudOff, "Something went wrong", message, modifier, onRetry?.let { "Try again" to it })
 }
 
+/**
+ * Empty state with an optional call to action (UX-001). Pass [actionLabel] and [onAction] together to show
+ * the button; leave both null for states where there is nothing useful to do (e.g. an empty recycle bin).
+ */
 @Composable
-fun EmptyBox(title: String, message: String = "", modifier: Modifier = Modifier.fillMaxSize(), icon: ImageVector = QtIcons.Inbox) {
-    MessageBox(icon, title, message, modifier, null)
+fun EmptyBox(
+    title: String,
+    message: String = "",
+    modifier: Modifier = Modifier.fillMaxSize(),
+    icon: ImageVector = QtIcons.Inbox,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    actionIcon: ImageVector = QtIcons.ChevronRight,
+) {
+    MessageBox(
+        icon, title, message, modifier,
+        if (actionLabel != null && onAction != null) actionLabel to onAction else null,
+        actionIcon,
+    )
 }
 
 @Composable
-fun MessageBox(icon: ImageVector, title: String, message: String, modifier: Modifier, action: Pair<String, () -> Unit>?) {
+fun MessageBox(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    modifier: Modifier,
+    action: Pair<String, () -> Unit>?,
+    actionIcon: ImageVector = QtIcons.Refresh,
+) {
     val ex = LocalQtExtras.current
     Column(modifier.padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(88.dp).clip(CircleShape).background(ex.brandStart.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
@@ -67,7 +90,7 @@ fun MessageBox(icon: ImageVector, title: String, message: String, modifier: Modi
             message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
         )
-        if (action != null) PillButton(action.first, action.second, Modifier.padding(top = 20.dp), icon = QtIcons.Refresh)
+        if (action != null) PillButton(action.first, action.second, Modifier.padding(top = 20.dp), icon = actionIcon)
     }
 }
 

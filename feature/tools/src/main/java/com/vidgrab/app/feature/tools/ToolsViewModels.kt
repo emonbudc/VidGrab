@@ -93,7 +93,11 @@ class VaultViewModel(
 
     fun lock() { _unlocked.value = false }
     fun unlockItems(ids: List<Long>) = viewModelScope.launch { library.setVault(ids, false) }
+    /** Undo for [unlockItems]. */
+    fun lockItems(ids: List<Long>) = viewModelScope.launch { library.setVault(ids, true) }
     fun delete(ids: List<Long>) = viewModelScope.launch { library.moveToTrash(ids) }
+    /** Undo for [delete], which only moves the file to the recycle bin. */
+    fun restore(ids: List<Long>) = viewModelScope.launch { library.restore(ids) }
     fun play(task: DownloadTask) {
         val list = items.value.filter { it.type == task.type }
         player.play(list.map {

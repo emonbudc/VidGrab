@@ -1,5 +1,7 @@
 package com.vidgrab.app.feature.search
 
+import com.vidgrab.app.core.common.FriendlyError
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vidgrab.app.core.data.MediaRepository
@@ -58,7 +60,7 @@ class SearchResultsViewModel(private val media: MediaRepository) : ViewModel() {
         viewModelScope.launch {
             runCatching { media.search(query, filter) }
                 .onSuccess { p -> if (_ui.value.filter == filter) _ui.value = ResultsUi(filter, p.items.distinctBy { it.url }, false, nextPage = p.nextPage) }
-                .onFailure { e -> if (_ui.value.filter == filter) _ui.value = ResultsUi(filter, loading = false, error = e.message ?: "Search failed") }
+                .onFailure { e -> if (_ui.value.filter == filter) _ui.value = ResultsUi(filter, loading = false, error = FriendlyError.message(e, "Search failed. Please try again.")) }
         }
     }
 

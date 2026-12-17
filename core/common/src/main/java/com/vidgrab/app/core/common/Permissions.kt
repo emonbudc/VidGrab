@@ -72,6 +72,16 @@ object Permissions {
         Uri.parse("package:${context.packageName}"),
     )
 
+    /** System app-info page, where a denied permission can still be allowed (UX-013). */
+    fun appSettingsIntent(context: Context): Intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null),
+    )
+
+    fun openAppSettings(context: Context) {
+        runCatching { context.startActivity(appSettingsIntent(context)) }
+    }
+
     fun granted(context: Context, perms: Array<String>) =
         perms.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
 

@@ -56,12 +56,22 @@ fun SearchScreen(
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val recent by vm.recent.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
+    var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(field.text) { vm.query.value = field.text }
 
     fun submit(text: String) {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty()) {
+            error = "Enter a search term or paste a link"
+            return
+        }
+        // A half-pasted link ("https://" with no site) would only fail later; say so here instead.
+        if (Urls.looksLikeUrl(t) && Urls.host(Urls.normalize(t))?.contains('.') != true) {
+            error = "That link doesn't look complete. Check it and try again."
+            return
+        }
+        error = null
         if (Urls.looksLikeUrl(t)) onDownloadUrl(Urls.normalize(t))
         else {
             vm.remember(t)
@@ -74,10 +84,12 @@ fun SearchScreen(
             QtIconButton(QtIcons.ArrowBack, "Back", onBack)
             TextField(
                 value = field,
-                onValueChange = { field = it },
+                onValueChange = { field = it; if (it.text.isNotBlank()) error = null },
                 placeholder = { Text("Search or paste link") },
                 leadingIcon = { Icon(QtIcons.Search, null, Modifier.size(20.dp)) },
                 singleLine = true,
+                isError = error != null,
+                supportingText = { error?.let { Text(it) } },
                 modifier = Modifier.weight(1f).focusRequester(focus),
                 shape = RoundedCornerShape(16.dp),
                 colors = TextFieldDefaults.colors(
@@ -86,7 +98,7 @@ fun SearchScreen(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ),
                 trailingIcon = {
-                    if (field.text.isNotEmpty()) QtIconButton(QtIcons.Close, "Clear", { field = TextFieldValue("") }, size = 36.dp, iconSize = 18.dp)
+                    if (field.text.isNotEmpty()) QtIconButton(QtIcons.Close, "Clear", { field = TextFieldValue(""); error = null }, size = 44.dp, iconSize = 18.dp)
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit(field.text) }),

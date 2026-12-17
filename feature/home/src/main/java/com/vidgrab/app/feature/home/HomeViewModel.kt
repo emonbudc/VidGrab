@@ -1,5 +1,7 @@
 package com.vidgrab.app.feature.home
 
+import com.vidgrab.app.core.common.FriendlyError
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vidgrab.app.core.common.BrowserSession
@@ -111,7 +113,7 @@ class HomeViewModel(
                 }
                 .onFailure { e ->
                     if (request != feedRequest || requested != _category.value) return@onFailure
-                    _feed.update { it.copy(loading = false, refreshing = false, error = e.message ?: "Error") }
+                    _feed.update { it.copy(loading = false, refreshing = false, error = FriendlyError.message(e, "Couldn't load your feed. Please try again.")) }
                 }
         }
     }

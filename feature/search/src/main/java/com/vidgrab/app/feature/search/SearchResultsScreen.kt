@@ -111,7 +111,10 @@ fun SearchResultsScreen(
         when {
             ui.loading -> Box(mod) { RowsSkeleton() }
             ui.error != null -> ErrorBox(ui.error!!, { vm.load(ui.filter) }, mod)
-            ui.items.isEmpty() -> EmptyBox("No results", "Try different keywords", mod)
+            ui.items.isEmpty() -> EmptyBox(
+                "No results", "Try different keywords, or check the spelling", mod,
+                actionLabel = "Edit search", onAction = onEditQuery, actionIcon = QtIcons.Edit,
+            )
             else -> {
                 val state = rememberLazyListState()
                 state.OnNearEnd { vm.loadMore() }

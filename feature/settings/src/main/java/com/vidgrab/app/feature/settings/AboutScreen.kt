@@ -245,7 +245,7 @@ private fun BrandPill(text: String) {
     Text(
         text,
         color = Color(0xFF214B8F),
-        fontSize = 11.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(Color(0xFFE9F0FF))
             .padding(horizontal = 9.dp, vertical = 5.dp),

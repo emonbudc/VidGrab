@@ -71,6 +71,7 @@ import com.vidgrab.app.feature.tools.StatusSaverScreen
 import com.vidgrab.app.feature.tools.VaultScreen
 import com.vidgrab.app.feature.home.HomeScreen
 import com.vidgrab.app.feature.home.HowToScreen
+import com.vidgrab.app.feature.home.OnboardingScreen
 import com.vidgrab.app.feature.library.DownloadingScreen
 import com.vidgrab.app.feature.library.LibraryScreen
 import com.vidgrab.app.feature.player.MiniPlayer
@@ -81,6 +82,7 @@ import com.vidgrab.app.feature.video.ListPageScreen
 import com.vidgrab.app.feature.video.SavedVideosScreen
 import com.vidgrab.app.feature.video.VideoScreen
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 private val tabs = listOf(
@@ -117,7 +119,9 @@ fun AppNavHost(nav: NavHostController) {
     val galleryVideo = galleryId != null && !playing.audioOnly
     // The floating window is showing the video instead.
     val floating by com.vidgrab.app.core.playerui.PipState.floating.collectAsStateWithLifecycle()
-    val showMini = !galleryVideo && !floating && dest?.let { d -> !d.hasRoute(PlayerRoute::class) && !d.hasRoute(VideoRoute::class) } ?: false
+    val showMini = !galleryVideo && !floating && dest?.let { d ->
+        !d.hasRoute(PlayerRoute::class) && !d.hasRoute(VideoRoute::class) && !d.hasRoute(OnboardingRoute::class)
+    } ?: false
     // A tab screen can swap the floating bar for its own (the gallery's selection actions).
     val barHidden = remember { mutableStateOf(false) }
     // The mini player only draws when something is loaded; nothing playing = no space kept for it.
@@ -140,14 +144,32 @@ fun AppNavHost(nav: NavHostController) {
     androidx.compose.runtime.LaunchedEffect(dest?.route) {
         dest?.route?.substringBefore('/')?.substringBefore('?')?.substringAfterLast('.')?.let(analytics::screen)
     }
+    // First-run intro: fresh installs only (the data store marks existing users as seen). Shown once
+    // per process; finishing or pressing back marks it seen so it never comes back on its own.
+    val settingsRepo = koinInject<com.vidgrab.app.core.data.SettingsRepository>()
+    val appSettings by settingsRepo.settings.collectAsStateWithLifecycle(com.vidgrab.app.core.model.AppSettings())
+    var onboardingLaunched by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.runtime.LaunchedEffect(appSettings.onboardingSeen) {
+        if (!appSettings.onboardingSeen && !onboardingLaunched) {
+            onboardingLaunched = true
+            nav.navigate(OnboardingRoute()) { launchSingleTop = true }
+        }
+    }
     val density = LocalDensity.current
     var overlayHeight by remember { mutableStateOf(0.dp) }
+    // App-level Undo snackbar host (UX-003): screens reach it through LocalSnackbarHostState.
+    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     // Surface (not a plain Box) so screens get the theme's content colour, like Scaffold provided before.
     androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
     Box(Modifier.fillMaxSize()) {
         // Tab screens draw behind the floating bar (and see their content through the gaps around it);
         // other screens simply stop above the mini player.
-        CompositionLocalProvider(LocalBottomBarHeight provides if (onTab) overlayHeight else 0.dp, LocalBottomBarHidden provides barHidden) {
+        CompositionLocalProvider(
+            LocalBottomBarHeight provides if (onTab) overlayHeight else 0.dp,
+            LocalBottomBarHidden provides barHidden,
+            com.vidgrab.app.core.ui.LocalSnackbarHostState provides snackbarHostState,
+        ) {
         NavHost(
             nav, startDestination = HomeRoute,
             // Above the mini player on other screens; that space already covers the navigation bar, so screens' own
@@ -220,8 +242,17 @@ fun AppNavHost(nav: NavHostController) {
                         sites = { nav.navigate(SitesRoute) },
                         accounts = { nav.navigate(AccountsRoute) },
                         about = { nav.navigate(AboutRoute) },
+                        onboarding = { nav.navigate(OnboardingRoute(fromSettings = true)) },
                     ),
                 )
+            }
+            composable<OnboardingRoute> {
+                val finishOnboarding = {
+                    scope.launch { settingsRepo.update { it.copy(onboardingSeen = true) } }
+                    nav.popBackStack()
+                }
+                androidx.activity.compose.BackHandler { finishOnboarding() }
+                OnboardingScreen(onFinish = finishOnboarding)
             }
             composable<DownloadSettingsRoute> { DownloadSettingsScreen(nav::popBackStack) }
             composable<PlayerSettingsRoute> { PlayerSettingsScreen(nav::popBackStack) }
@@ -349,6 +380,14 @@ fun AppNavHost(nav: NavHostController) {
                 )
             } else if (miniVisible) Spacer(Modifier.navigationBarsPadding().height(8.dp))
         }
+        // Undo snackbar floats above the mini player / floating bar, never under them.
+        com.vidgrab.app.core.ui.AppSnackbarHost(
+            snackbarHostState,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = overlayHeight + 12.dp),
+        )
     }
     }
     DownloadSheetHost(onOpenInBrowser = ::openUrl, onOpenExisting = { task ->
