@@ -2,6 +2,8 @@ package com.vidgrab.app.core.media
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MimeTypes
@@ -16,6 +18,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
@@ -91,6 +94,11 @@ class MediaEngine private constructor(private val context: Context) {
 
     private var player: ExoPlayer? = null
     private var currentItem: PlayItem? = null
+    private val bufferingWatchdog = BufferingWatchdog()
+
+    /** A buffering timeout the player itself never reported; kept until the next load so progress ticks
+     *  do not resurrect the spinner over the error. */
+    private var latchedError: String? = null
     private var selectedSubtitle: SubtitleTrack? = null
     private var audioOnly = false
     private val views = mutableListOf<PlayerView>()
@@ -150,9 +158,17 @@ class MediaEngine private constructor(private val context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val httpStatus = httpStatusOf(error)
+            Log.e(
+                TAG,
+                "Playback error code=${error.errorCode} name=${error.errorCodeName}" +
+                    (httpStatus?.let { " http=$it" } ?: ""),
+                error,
+            )
+            bufferingWatchdog.reset()
             _snapshot.value = _snapshot.value.copy(
                 isPlaying = false, isBuffering = false, ended = false,
-                error = "The video can't be played.",
+                error = "The video can't be played." + (httpStatus?.let { " (HTTP $it)" } ?: ""),
             )
         }
 
@@ -197,6 +213,8 @@ class MediaEngine private constructor(private val context: Context) {
         val p = ensurePlayer()
         this.audioOnly = audioOnly
         currentItem = item
+        bufferingWatchdog.reset()
+        latchedError = null
         _snapshot.value = MediaSnapshot(speed = speed, timeMs = startMs.coerceAtLeast(0))
         val source = runCatching { buildSource(item, selectedSubtitle) }.getOrElse { error ->
             _snapshot.value = MediaSnapshot(error = error.message ?: "The video can't be played.")
@@ -218,6 +236,12 @@ class MediaEngine private constructor(private val context: Context) {
     }
 
     fun play() {
+        // After a buffering timeout the player is paused on a dead stream; prepare it again from here.
+        val item = currentItem
+        if (latchedError != null && item != null) {
+            load(item, currentTimeMs, _snapshot.value.speed, audioOnly)
+            return
+        }
         player?.play()
     }
 
@@ -233,6 +257,8 @@ class MediaEngine private constructor(private val context: Context) {
         player?.stop()
         player?.clearMediaItems()
         currentItem = null
+        bufferingWatchdog.reset()
+        latchedError = null
         selectedSubtitle = null
         _snapshot.value = MediaSnapshot()
     }
@@ -415,6 +441,32 @@ class MediaEngine private constructor(private val context: Context) {
         val p = player ?: return
         if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) return
         val cur = _snapshot.value
+        latchedError?.let { error ->
+            _snapshot.value = cur.copy(isPlaying = false, isBuffering = false, ended = false, error = error)
+            return
+        }
+        val stalled = bufferingWatchdog.onSample(
+            nowMs = SystemClock.elapsedRealtime(),
+            buffering = p.playbackState == Player.STATE_BUFFERING,
+            playWhenReady = p.playWhenReady,
+            isPlaying = p.isPlaying,
+            positionMs = p.currentPosition.coerceAtLeast(0),
+            bufferedMs = p.bufferedPosition.coerceAtLeast(0),
+        )
+        if (stalled) {
+            // The stream is dead but ExoPlayer keeps retrying underneath; stop the spinner and let the
+            // caller recover with a fresh stream instead.
+            Log.e(TAG, "Buffering stalled for ${BufferingWatchdog.TIMEOUT_MS}ms with no progress; timing out")
+            latchedError = "Loading timed out. Tap to retry."
+            p.playWhenReady = false
+            _snapshot.value = cur.copy(
+                isPlaying = false, isBuffering = false, ended = false,
+                timeMs = p.currentPosition.coerceAtLeast(0),
+                lengthMs = duration(p),
+                error = latchedError,
+            )
+            return
+        }
         _snapshot.value = cur.copy(
             isPlaying = p.isPlaying,
             isBuffering = p.playbackState == Player.STATE_BUFFERING,
@@ -426,9 +478,19 @@ class MediaEngine private constructor(private val context: Context) {
         )
     }
 
+    private fun httpStatusOf(error: PlaybackException): Int? {
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) return cause.responseCode
+            cause = cause.cause
+        }
+        return null
+    }
+
     data class AudioTrackInfo(val label: String, val id: Int, val selected: Boolean)
 
     companion object {
+        private const val TAG = "MediaEngine"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
 
         @Volatile

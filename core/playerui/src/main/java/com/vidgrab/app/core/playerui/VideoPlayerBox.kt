@@ -207,7 +207,7 @@ fun VideoPlayerBox(
             coil3.compose.AsyncImage(poster, null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
         if (!LocalPipMode.current) Box(Modifier.fillMaxSize().playerGestures(gestures))
-        if ((state.isBuffering || (poster != null && state.videoWidth == 0 && state.error == null)) && !(controlsVisible && overlayControls)) PlayerSpinner()
+        if ((state.isBuffering || (poster != null && state.videoWidth == 0 && state.error == null && !state.isPlaying)) && !(controlsVisible && overlayControls)) PlayerSpinner()
         state.error?.let { err ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                 Text("An error occurred. Tap to retry.", color = Color.White, style = MaterialTheme.typography.bodyMedium)

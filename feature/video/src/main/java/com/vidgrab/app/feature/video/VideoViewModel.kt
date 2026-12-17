@@ -38,12 +38,28 @@ class VideoViewModel(
     val details: StateFlow<LoadState<VideoDetails>> = _details
     private var url: String? = null
     private val pageUrl = MutableStateFlow<String?>(null)
+
+    /** Automatic recovery from a dead stream: 1 = fresh extraction, 2 = muxed/HLS fallback, then give up. */
+    private var recoveryAttempt = 0
+    private var recovering = false
     /** Whether this video is in Watch later. One flow for the screen's lifetime, following the loaded URL. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val savedFlow: StateFlow<Boolean> = pageUrl.flatMapLatest { u -> if (u == null) flowOf(false) else savedVideos.isSaved(u) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     init {
+        viewModelScope.launch {
+            player.state.collect { state ->
+                if (state.isPlaying) {
+                    recoveryAttempt = 0
+                    recovering = false
+                } else if (state.error == null) {
+                    recovering = false
+                } else {
+                    recoverFromError()
+                }
+            }
+        }
         viewModelScope.launch {
             BrowserSession.generation.drop(1).collect {
                 if (url == null) return@collect
@@ -69,6 +85,10 @@ class VideoViewModel(
         if (this.url == url && !force && current !is LoadState.Error &&
             (loaded == null || loaded.hasPlayableStream())
         ) return
+        if (this.url != url) {
+            recoveryAttempt = 0
+            recovering = false
+        }
         this.url = url
         reload(force, resumeAt = null)
     }
@@ -110,7 +130,48 @@ class VideoViewModel(
         }
     }
 
-    fun retry() = url?.let { load(it, force = true) }
+    fun retry() {
+        recoveryAttempt = 0
+        recovering = false
+        url?.let { load(it, force = true) }
+    }
+
+    /**
+     * A stream that errors or stalls (expired URL, HTTP 403, dead merge) recovers on its own: first a
+     * fresh extraction bypassing the details cache, then the muxed/HLS stream, both from the same
+     * position. After that the error stays for the manual retry button.
+     */
+    private fun recoverFromError() {
+        if (recovering || recoveryAttempt >= 2) return
+        val loaded = (_details.value as? LoadState.Success)?.data ?: return
+        val state = player.state.value
+        if (state.current?.id != "web:" + loaded.item.url) return
+        recovering = true
+        recoveryAttempt++
+        val at = player.currentPositionMs
+        if (recoveryAttempt == 1) {
+            reload(force = true, resumeAt = at)
+        } else if (!playFallback(loaded, at)) {
+            recovering = false
+        }
+    }
+
+    /** Plays the single-file muxed (or HLS/DASH) stream instead of the merged video+audio pair. */
+    private fun playFallback(d: VideoDetails, at: Long): Boolean {
+        val audioOnly = player.state.value.audioOnly
+        val uri = if (audioOnly) d.audioPlaybackUrl ?: d.playbackUrl
+        else d.playbackUrl ?: d.hlsUrl ?: d.dashUrl
+        uri ?: return false
+        val current = player.state.value.current
+        if (current?.uri == uri && current.audioUri == null) return false
+        val item = d.item
+        player.play(
+            listOf(PlayItem(id = "web:" + item.url, uri = uri, title = item.title, artist = item.uploader, artwork = item.thumbnail, isVideo = !audioOnly,
+                startPositionMs = at, subtitles = d.subtitles, headers = d.headers)),
+            audioOnly = audioOnly,
+        )
+        return true
+    }
 
     /** "Auto" or a height like "720p"; the player's Quality menu. */
     private val _quality = MutableStateFlow(AUTO)
