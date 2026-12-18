@@ -66,6 +66,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -198,6 +199,16 @@ private class PageFetcher {
 /** The app's own new-tab page, drawn by [BrowserHome] instead of a web page. */
 const val BROWSER_HOME = "vidgrab://home"
 
+/**
+ * Page host shared with shouldInterceptRequest, which Android calls on a
+ * network (binder) thread. WebView methods such as getUrl() may only be
+ * called on the UI thread — calling them there crashed the app on page load
+ * (v1.2.0). The UI thread keeps this holder current instead.
+ */
+private class PageHostHolder {
+    @Volatile var host: String? = null
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun BrowserScreen(
@@ -242,6 +253,9 @@ fun BrowserScreen(
     remember { Shields.init(context); Extensions.init(context); true }
     val shields by Shields.settings.collectAsStateWithLifecycle()
     var customView by remember { mutableStateOf<View?>(null) }
+    val pageHost = remember { PageHostHolder() }
+    var webViewGeneration by remember { mutableStateOf(0) }
+    var rendererCrashes by remember { mutableStateOf(0) }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(editing) {
@@ -258,7 +272,9 @@ fun BrowserScreen(
         keyboard?.hide()
         home = false
         webView?.onResume()
-        webView?.loadUrl(Shields.upgradeToHttps(if (Urls.looksLikeUrl(t)) Urls.normalize(t) else Urls.googleSearch(t)))
+        val target = Shields.upgradeToHttps(if (Urls.looksLikeUrl(t)) Urls.normalize(t) else Urls.googleSearch(t))
+        pageHost.host = Urls.host(target)
+        webView?.loadUrl(target)
     }
 
     fun goHome() {
@@ -438,6 +454,7 @@ fun BrowserScreen(
             }
             if (!home && ui.progress in 1..99) LinearProgressIndicator(progress = { ui.progress / 100f }, modifier = Modifier.fillMaxWidth())
             Box(Modifier.weight(1f).fillMaxWidth()) {
+              key(webViewGeneration) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -541,6 +558,7 @@ fun BrowserScreen(
                                 }
 
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                    pageHost.host = Urls.host(url)
                                     vm.onPageStarted(url)
                                     vm.onNavState(view.canGoBack(), view.canGoForward())
                                 }
@@ -556,7 +574,7 @@ fun BrowserScreen(
                                         if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
                                             view.evaluateJavascript(Shields.FINGERPRINT_JS, null)
                                         }
-                                        Extensions.injectionScript(url)?.let { view.evaluateJavascript(it, null) }
+                                        runCatching { Extensions.injectionScript(url) }.getOrNull()?.let { view.evaluateJavascript(it, null) }
                                     }
                                     grabHtml(view, vm)
                                     // Players often inject their config a moment after load.
@@ -564,28 +582,46 @@ fun BrowserScreen(
                                 }
 
                                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                    pageHost.host = Urls.host(url)
                                     vm.onUrlChanged(url, view.title)
                                     // SPA route changes: run content scripts for the new URL (guarded against repeats).
-                                    if (!silent) Extensions.injectionScript(url)?.let { view.evaluateJavascript(it, null) }
+                                    if (!silent) runCatching { Extensions.injectionScript(url) }.getOrNull()?.let { view.evaluateJavascript(it, null) }
                                     vm.onNavState(view.canGoBack(), view.canGoForward())
                                     view.postDelayed({ if (view.url == url) grabHtml(view, vm) }, 1500)
                                 }
 
-                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                    val u = request.url.toString()
-                                    if (!request.isForMainFrame && Shields.shouldBlock(u, Urls.host(view.url.orEmpty()))) {
-                                        vm.onBlocked()
-                                        return WebResourceResponse(
-                                            "text/plain", "utf-8", 403, "Blocked by Shields",
-                                            emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
-                                        )
+                                // Called on a network thread: never touch the WebView here (v1.2.0 crash).
+                                // pageHost is kept current by the UI thread; StateFlow updates are thread-safe.
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                                    runCatching {
+                                        val u = request.url.toString()
+                                        if (!request.isForMainFrame && Shields.shouldBlock(u, pageHost.host)) {
+                                            vm.onBlocked()
+                                            return@runCatching WebResourceResponse(
+                                                "text/plain", "utf-8", 403, "Blocked by Shields",
+                                                emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
+                                            )
+                                        }
+                                        val path = request.url.path.orEmpty().lowercase()
+                                        if (path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".m4a") || path.endsWith(".mp3") ||
+                                            path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".flv") || path.endsWith(".m3u8") ||
+                                            u.contains("mime_type=video_mp4") || u.contains(".mp4?") || u.contains(".m3u8?")
+                                        ) vm.onMediaRequest(u)
+                                        null
+                                    }.getOrNull()
+
+                                // A dead renderer must not take the app down: rebuild the WebView
+                                // and reload once; repeated crashes land on the start page instead.
+                                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                                    view.post {
+                                        rendererCrashes++
+                                        if (rendererCrashes > 2) {
+                                            home = true
+                                            vm.onHome()
+                                        }
+                                        webViewGeneration++
                                     }
-                                    val path = request.url.path.orEmpty().lowercase()
-                                    if (path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".m4a") || path.endsWith(".mp3") ||
-                                        path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".flv") || path.endsWith(".m3u8") ||
-                                        u.contains("mime_type=video_mp4") || u.contains(".mp4?") || u.contains(".m3u8?")
-                                    ) view.post { vm.onMediaRequest(u) }
-                                    return null
+                                    return true
                                 }
                             }
                             webChromeClient = object : WebChromeClient() {
@@ -622,7 +658,12 @@ fun BrowserScreen(
                             webView = this
                         }
                     },
+                    onRelease = { view ->
+                        if (webView === view) webView = null
+                        runCatching { view.stopLoading(); view.destroy() }
+                    },
                 )
+              }
                 if (home) BrowserHome(
                     sites = sites,
                     history = history,
@@ -683,7 +724,7 @@ fun BrowserScreen(
             CookieManager.getInstance().flush()
             fetcher.webView = null
             vm.pageFetch = null
-            webView?.run { stopLoading(); destroy() }
+            webView?.run { runCatching { stopLoading(); destroy() } }
         }
     }
 }

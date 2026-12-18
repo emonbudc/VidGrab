@@ -80,8 +80,11 @@ object Shields {
 
     fun countBlocked(n: Int = 1) {
         _settings.update { it.copy(totalBlocked = it.totalBlocked + n) }
-        // Persist lazily: this runs on the network thread for every blocked request.
-        prefs?.edit()?.putLong("totalBlocked", _settings.value.totalBlocked)?.apply()
+        // Persist lazily and rarely: this runs on the network thread for every
+        // blocked request, and a prefs write per tracker is needless churn.
+        if (_settings.value.totalBlocked % 25L == 0L) {
+            prefs?.edit()?.putLong("totalBlocked", _settings.value.totalBlocked)?.apply()
+        }
     }
 
     /**
