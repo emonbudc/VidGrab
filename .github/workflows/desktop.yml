@@ -10,6 +10,7 @@ on:
       - "core/common/**"
       - "core/extractor/**"
       - "gradle/libs.versions.toml"
+      - "gradle.properties"
       - "settings.gradle.kts"
       - ".github/workflows/desktop.yml"
   pull_request:
@@ -19,6 +20,7 @@ on:
       - "core/common/**"
       - "core/extractor/**"
       - "gradle/libs.versions.toml"
+      - "gradle.properties"
       - "settings.gradle.kts"
       - ".github/workflows/desktop.yml"
 
@@ -43,13 +45,19 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Same full caching as build.yml: Gradle User Home (dependencies,
+      # wrapper, build cache) persisted between runs; configuration cache
+      # is deliberately not persisted (secrets are read at configuration time).
       - name: Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+          gradle-home-cache-cleanup: true
 
       - name: Build desktop CLI
         run: |
           chmod +x gradlew
-          ./gradlew :desktop:cli:installDist --stacktrace
+          ./gradlew :desktop:cli:installDist --parallel --build-cache --stacktrace
 
       - name: Package
         run: |

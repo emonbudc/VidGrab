@@ -8,7 +8,8 @@ on:
       - "versions/**"
       - "**.md"
       - "scripts/**"
-      - ".github/workflows/**"
+      # NOTE: .github/workflows/** is intentionally NOT ignored, so workflow
+      # changes themselves get a verification build.
   workflow_dispatch:
     inputs:
       publish_release:
@@ -66,8 +67,19 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Persists the Gradle User Home between runs: wrapper distribution,
+      # dependency cache, Kotlin/Gradle caches and the build cache
+      # (org.gradle.caching=true in gradle.properties). cache-read-only=false
+      # lets every run also save the cache; cleanup prunes stale entries so
+      # the cache stays small enough to restore fast.
+      # The configuration cache (.gradle/configuration-cache) is deliberately
+      # NOT persisted: signing secrets are read from the environment during
+      # configuration and must never land in cache storage.
       - name: Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+          gradle-home-cache-cleanup: true
 
       - name: Restore Firebase config
         env:
@@ -81,16 +93,6 @@ jobs:
           python3 -m json.tool app/google-services.json > /dev/null
           echo "Firebase config restored"
 
-      - name: Unit tests
-        run: |
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest --stacktrace
-
-      # No emulator in this workflow, so instrumented (Compose UI) tests are compile-checked here
-      # and run on a device with: ./gradlew :app:connectedDebugAndroidTest
-      - name: Compile instrumented tests
-        run: ./gradlew :app:compileDebugAndroidTestKotlin --stacktrace
-
       - name: Restore signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -101,14 +103,22 @@ jobs:
           fi
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/vidgrab.jks"
 
-      - name: Build signed release APKs
+      # One Gradle invocation for tests + instrumented-test compile + release:
+      # daemon/configuration happen once and independent tasks run in parallel
+      # across modules, with unchanged task outputs restored from build cache.
+      # No emulator here, so instrumented (Compose UI) tests are compile-checked
+      # and run on a device with: ./gradlew :app:connectedDebugAndroidTest
+      # All ABIs are kept: arm64-v8a + armeabi-v7a splits + universal APK.
+      - name: Test and build signed release APKs
         env:
           RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/vidgrab.jks
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease --stacktrace \
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:assembleRelease \
+            --parallel --build-cache --stacktrace \
             -PappVersionCode=${{ steps.version.outputs.code }} \
             -PappVersionName=${{ steps.version.outputs.name }}
 
