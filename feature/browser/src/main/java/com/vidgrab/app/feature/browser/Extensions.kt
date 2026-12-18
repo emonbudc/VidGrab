@@ -203,7 +203,7 @@ object Extensions {
     }
 
     private fun looksLikeUserscript(bytes: ByteArray): Boolean =
-        bytes.take(4096).decodeToString().contains("==UserScript==")
+        bytes.copyOf(minOf(4096, bytes.size)).decodeToString().contains("==UserScript==")
 
     private fun installUserscript(text: String, source: String): BrowserExtension {
         val meta = parseUserscriptMeta(text)
@@ -358,7 +358,7 @@ object Extensions {
         }
     }
 
-    /** WebExtension match pattern ("*://*.example.com/*") against a page URL. */
+    // WebExtension match pattern (scheme://host/path with wildcards) against a page URL.
     fun matchesPattern(pattern: String, url: String): Boolean {
         if (pattern == "<all_urls>") return url.startsWith("http")
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
