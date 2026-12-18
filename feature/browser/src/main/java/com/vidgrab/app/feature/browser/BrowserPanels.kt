@@ -171,7 +171,7 @@ private fun ShieldToggle(title: String, subtitle: String, checked: Boolean, onCh
 /** Extensions manager: install from file / URL / Chrome Web Store link, enable, remove. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExtensionsSheet(onDismiss: () -> Unit, onReload: () -> Unit = {}) {
+fun ExtensionsSheet(onDismiss: () -> Unit, onReload: () -> Unit = {}, onOpenStore: () -> Unit = {}) {
     val context = LocalContext.current
     val extensions by Extensions.list.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -239,6 +239,8 @@ fun ExtensionsSheet(onDismiss: () -> Unit, onReload: () -> Unit = {}) {
                     busy = true; message = null
                     scope.launch { report(Extensions.installFromUrl(url)) }
                 }, icon = QtIcons.Download, enabled = !busy && url.isNotBlank())
+                PillButton("Chrome Web Store", { onOpenStore() },
+                    icon = QtIcons.Public, secondary = true, enabled = !busy)
                 PillButton("Install from file", {
                     picker.launch(arrayOf("*/*"))
                 }, icon = QtIcons.Folder, secondary = true, enabled = !busy)

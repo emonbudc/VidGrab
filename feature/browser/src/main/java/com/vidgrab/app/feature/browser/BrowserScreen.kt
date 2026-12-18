@@ -71,10 +71,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +93,7 @@ import com.vidgrab.app.core.playerui.findActivity
 import com.vidgrab.app.core.playerui.PipState
 import com.vidgrab.app.core.ui.brandFor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -249,6 +252,9 @@ fun BrowserScreen(
     var menu by remember { mutableStateOf(false) }
     var shieldsSheet by remember { mutableStateOf(false) }
     var extensionsSheet by remember { mutableStateOf(false) }
+    var storeInstallBusy by remember { mutableStateOf(false) }
+    var storeInstallMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     // Init before the WebView factory runs so saved Shields/extension state applies to the first page.
     remember { Shields.init(context); Extensions.init(context); true }
     val shields by Shields.settings.collectAsStateWithLifecycle()
@@ -319,7 +325,7 @@ fun BrowserScreen(
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().zIndex(1f).background(MaterialTheme.colorScheme.surface).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!isTab) QtIconButton(QtIcons.Close, "Close", onClose)
                 if (isTab && !home) {
                     QtIconButton(
@@ -341,8 +347,16 @@ fun BrowserScreen(
                         shape = RoundedCornerShape(24.dp),
                         colors = TextFieldDefaults.colors(
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = {
@@ -429,6 +443,8 @@ fun BrowserScreen(
                             onClick = { menu = false; shieldsSheet = true })
                         DropdownMenuItem(text = { Text("Extensions") }, leadingIcon = { Icon(QtIcons.Tune, null) },
                             onClick = { menu = false; extensionsSheet = true })
+                        DropdownMenuItem(text = { Text("Chrome Web Store") }, leadingIcon = { Icon(QtIcons.Public, null) },
+                            onClick = { menu = false; navigateTo("https://chromewebstore.google.com/") })
                         DropdownMenuItem(text = { Text("Accounts") }, leadingIcon = { Icon(QtIcons.Person, null) },
                             onClick = { menu = false; onOpenAccounts() })
                         DropdownMenuItem(text = { Text("Saved pages") }, leadingIcon = { Icon(QtIcons.Collections, null) },
@@ -453,12 +469,45 @@ fun BrowserScreen(
                 }
             }
             if (!home && ui.progress in 1..99) LinearProgressIndicator(progress = { ui.progress / 100f }, modifier = Modifier.fillMaxWidth())
+            // On a Chrome Web Store listing, offer one-tap install of that extension.
+            if (!home && Extensions.chromeWebStoreId(ui.url) != null) {
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        storeInstallMessage ?: "Install this extension in VidGrab?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PillButton(
+                        if (storeInstallBusy) "Installing…" else "Install",
+                        {
+                            if (!storeInstallBusy) {
+                                storeInstallBusy = true; storeInstallMessage = null
+                                val pageUrl = ui.url
+                                scope.launch {
+                                    val result = Extensions.installFromUrl(pageUrl)
+                                    storeInstallBusy = false
+                                    storeInstallMessage = result.fold(
+                                        onSuccess = { "Installed ${it.name}." },
+                                        onFailure = { it.message ?: "Install failed" },
+                                    )
+                                }
+                            }
+                        },
+                        icon = QtIcons.Download, enabled = !storeInstallBusy,
+                    )
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
               key(webViewGeneration) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.WHITE)
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -715,7 +764,7 @@ fun BrowserScreen(
             },
         )
     }
-    if (extensionsSheet) ExtensionsSheet(onDismiss = { extensionsSheet = false }, onReload = { webView?.reload() })
+    if (extensionsSheet) ExtensionsSheet(onDismiss = { extensionsSheet = false }, onReload = { webView?.reload() }, onOpenStore = { extensionsSheet = false; navigateTo("https://chromewebstore.google.com/") })
 
     // Leaving the browser or the app keeps the sessions too.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { CookieManager.getInstance().flush() }
