@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-17T09:46:19.319Z",
+  "generatedAt": "2026-12-18T09:33:06.217Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
-    "installs": 78,
-    "installUsers": 78,
-    "videoDownloads": 1068,
-    "videoDownloadUsers": 37,
-    "activeUsers28d": 33,
-    "sessions28d": 263,
-    "crashFreeUsersRate": 1,
+    "installs": 79,
+    "installUsers": 79,
+    "videoDownloads": 1090,
+    "videoDownloadUsers": 40,
+    "activeUsers28d": 32,
+    "sessions28d": 268,
+    "crashFreeUsersRate": 0.9714285714285714,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-04",
-        "count": 1
-      },
       {
         "date": "2026-12-05",
         "count": 0
@@ -58,15 +54,19 @@
       },
       {
         "date": "2026-12-15",
-        "count": 72
+        "count": 78
       },
       {
         "date": "2026-12-16",
-        "count": 6
+        "count": 10
       },
       {
         "date": "2026-12-17",
-        "count": 2
+        "count": 9
+      },
+      {
+        "date": "2026-12-18",
+        "count": 5
       }
     ]
   },
@@ -75,22 +75,41 @@
     "intervalDays": 7,
     "summaryDays": 90,
     "summary": {
-      "totalUsers": 87,
-      "totalSessions": 1014,
-      "events": 4,
-      "impactedUsers": 3,
-      "impactedSessions": 4,
-      "crashFreeUsersPercent": 96.55172,
-      "crashFreeSessionsPercent": 99.60552
+      "totalUsers": 89,
+      "totalSessions": 1064,
+      "events": 9,
+      "impactedUsers": 4,
+      "impactedSessions": 8,
+      "crashFreeUsersPercent": 95.505615,
+      "crashFreeSessionsPercent": 99.24812
     },
-    "issueCount": 1,
-    "openIssues": 1,
-    "fatalIssues": 1,
+    "issueCount": 2,
+    "openIssues": 2,
+    "fatalIssues": 2,
     "nonFatalIssues": 0,
     "anrIssues": 0,
-    "eventCount": 1,
-    "affectedUsers": 1,
+    "eventCount": 6,
+    "affectedUsers": 2,
     "issues": [
+      {
+        "id": "ea43608101f3a0dd3c3bb1b5d9a15537",
+        "title": "com.vidgrab.app.feature.browser.BrowserScreenKt$BrowserScreen$11$1$3$1$1$1$3.shouldInterceptRequest",
+        "subtitle": "java.lang.Throwable - A WebView method was called on thread 'ThreadPoolForeg'. All WebView methods must be called on the same thread. (Expected Looper Looper (main, tid 2) {6e82ec2} called on null, FYI main Looper is Looper (main, tid 2) {6e82ec2})",
+        "errorType": "FATAL",
+        "state": "OPEN",
+        "events": 5,
+        "users": 1,
+        "sessions": 4,
+        "firstSeen": null,
+        "lastSeen": null,
+        "version": "1.2.0",
+        "firstVersion": "1.2.0",
+        "signals": [
+          "SIGNAL_FRESH"
+        ],
+        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B2499140044000172E5ACDBE6445EF4_2298909867082856329",
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/ea43608101f3a0dd3c3bb1b5d9a15537?&time=1796981589000:1797586389000"
+      },
       {
         "id": "861a9e552e0f0202468231e14efae79e",
         "title": "okhttp3.internal.concurrent.TaskRunner.awaitTaskToRun",
@@ -108,16 +127,16 @@
           "SIGNAL_FRESH"
         ],
         "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B227171017600010857290B4BF5977A_2298303302893873833",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1796895982000:1797500782000"
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1796981589000:1797586389000"
       }
     ]
   },
   "traffic": null,
   "github": {
-    "releaseCount": 8,
-    "apkDownloads": 163,
-    "assetDownloads": 194,
-    "latestTag": "v1.1.0",
-    "latestDownloads": 56
+    "releaseCount": 15,
+    "apkDownloads": 195,
+    "assetDownloads": 254,
+    "latestTag": "v1.3.1",
+    "latestDownloads": 8
   }
 }
