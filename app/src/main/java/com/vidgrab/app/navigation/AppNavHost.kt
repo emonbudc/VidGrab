@@ -247,7 +247,7 @@ fun AppNavHost(nav: NavHostController) {
                 )
             }
             composable<OnboardingRoute> {
-                val finishOnboarding = {
+                val finishOnboarding: () -> Unit = {
                     scope.launch { settingsRepo.update { it.copy(onboardingSeen = true) } }
                     nav.popBackStack()
                 }
