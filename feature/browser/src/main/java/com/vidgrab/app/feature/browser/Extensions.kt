@@ -41,9 +41,13 @@ data class BrowserExtension(
     /** Where it came from: "File", a URL host, or "Chrome Web Store". */
     val source: String,
     val permissions: List<String> = emptyList(),
-    /** True when the package declares a background page/service worker (not run). */
+    /** True when the package declares a background page/service worker. */
     val hasBackground: Boolean = false,
     val contentScripts: List<ContentScript> = emptyList(),
+    /** Background script files run by ExtensionRuntime (Phase 2). */
+    val backgroundScripts: List<String> = emptyList(),
+    /** Static declarativeNetRequest rules from the manifest (Phase 3). */
+    val dnrRules: List<DnrRule> = emptyList(),
 )
 
 data class ContentScript(
@@ -59,12 +63,27 @@ object Extensions {
     private var appContext: Context? = null
 
     private fun root(): File = File(appContext!!.filesDir, "extensions").apply { mkdirs() }
+    fun rootDir(): File = root()
+    fun chromeShimJs(): String = CHROME_SHIM
     private fun metaFile(): File = File(root(), "installed.json")
 
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
-        _list.value = loadMeta()
+        _list.value = loadMeta().map { backfillFromManifest(it) }
+    }
+
+    /** Older installs predate background/DNR fields: re-read their manifest. */
+    private fun backfillFromManifest(ext: BrowserExtension): BrowserExtension {
+        if (ext.backgroundScripts.isNotEmpty() || ext.dnrRules.isNotEmpty()) return ext
+        val dir = File(root(), ext.id)
+        val manifest = runCatching { JSONObject(File(dir, "manifest.json").readText()) }.getOrNull()
+            ?: return ext
+        return ext.copy(
+            hasBackground = manifest.has("background"),
+            backgroundScripts = manifestBackgroundScripts(manifest, dir),
+            dnrRules = manifestDnrRules(manifest, dir),
+        )
     }
 
     private fun loadMeta(): List<BrowserExtension> {
@@ -84,6 +103,7 @@ object Extensions {
                 put("id", ext.id); put("name", ext.name); put("version", ext.version)
                 put("description", ext.description); put("enabled", ext.enabled)
                 put("source", ext.source); put("hasBackground", ext.hasBackground)
+                put("backgroundScripts", JSONArray(ext.backgroundScripts))
                 put("permissions", JSONArray(ext.permissions))
                 put("contentScripts", JSONArray().apply {
                     ext.contentScripts.forEach { cs ->
@@ -107,6 +127,7 @@ object Extensions {
             id = o.getString("id"), name = o.optString("name"), version = o.optString("version"),
             description = o.optString("description"), enabled = o.optBoolean("enabled", true),
             source = o.optString("source"), hasBackground = o.optBoolean("hasBackground"),
+            backgroundScripts = strings(o.optJSONArray("backgroundScripts")),
             permissions = strings(o.optJSONArray("permissions")),
             contentScripts = (0 until (scripts?.length() ?: 0)).map { i ->
                 val cs = scripts!!.getJSONObject(i)
@@ -321,6 +342,8 @@ object Extensions {
                 permissions = manifestPermissions(manifest),
                 hasBackground = manifest.has("background"),
                 contentScripts = manifestContentScripts(manifest),
+                backgroundScripts = manifestBackgroundScripts(manifest, dir),
+                dnrRules = manifestDnrRules(manifest, dir),
             )
         } finally {
             staging.deleteRecursively()
@@ -368,6 +391,39 @@ object Extensions {
             }
         }
         return out.distinct()
+    }
+
+
+    /** MV3 service_worker, MV2 background.scripts, or background.page scripts. */
+    fun manifestBackgroundScripts(manifest: JSONObject, dir: File): List<String> {
+        val bg = manifest.optJSONObject("background") ?: return emptyList()
+        bg.optString("service_worker").takeIf { it.isNotBlank() }?.let { return listOf(it) }
+        val scripts = bg.optJSONArray("scripts")
+        if (scripts != null && scripts.length() > 0) {
+            return (0 until scripts.length()).map { scripts.getString(it) }
+        }
+        val page = bg.optString("page")
+        if (page.isNotBlank()) {
+            val html = runCatching { File(dir, page).readText() }.getOrNull() ?: return emptyList()
+            return Regex("<script[^>]+src=[\"']([^\"']+)[\"']")
+                .findAll(html).map { it.groupValues[1] }.toList()
+        }
+        return emptyList()
+    }
+
+    /** Static declarative_net_request rule_resources from the manifest. */
+    fun manifestDnrRules(manifest: JSONObject, dir: File): List<DnrRule> {
+        val resources = manifest.optJSONObject("declarative_net_request")
+            ?.optJSONArray("rule_resources") ?: return emptyList()
+        val rules = mutableListOf<DnrRule>()
+        for (i in 0 until resources.length()) {
+            val res = resources.optJSONObject(i) ?: continue
+            if (!res.optBoolean("enabled", true)) continue
+            val path = res.optString("path")
+            val text = runCatching { File(dir, path).readText() }.getOrNull() ?: continue
+            rules += ExtensionRuntime.parseDnrRules(text)
+        }
+        return rules
     }
 
     private fun manifestContentScripts(manifest: JSONObject): List<ContentScript> {
@@ -459,23 +515,36 @@ object Extensions {
     private const val CHROME_SHIM = """
 (function(){try{
  if(window.__vgExtShim)return; window.__vgExtShim=true;
- var listeners=[];
- window.__vgMakeChrome=function(extId){
-   var prefix=extId+':';
+ var msgListeners={},installedListeners=[],alarmListeners=[],storageListeners=[];
+ var cbSeq=1,callbacks={};
+ window.__vgResolveCallback=function(id,json){var cb=callbacks[id];delete callbacks[id];
+   if(cb){try{cb(json==='null'||json===null?undefined:JSON.parse(json));}catch(e){cb(undefined);}}};
+ window.__vgDispatchMessage=function(json,cbId,toBackground){
+   var msg;try{msg=JSON.parse(json);}catch(e){msg=json;}
+   var extId=window.__vgCurrentExt||'';
+   var responded=false;
+   function sendResponse(resp){if(responded)return;responded=true;
+     try{if(toBackground)VidGrabExt.respondToPage(cbId,JSON.stringify(resp===undefined?null:resp));
+     else VidGrabExt.respondToBackground(extId,cbId,JSON.stringify(resp===undefined?null:resp));}catch(e){}}
+   var keep=false;
+   (msgListeners[extId]||[]).slice().forEach(function(f){
+     try{if(f(msg,{id:extId,url:location.href},sendResponse)===true)keep=true;}catch(e){}});
+   if(!keep&&cbId>=0)setTimeout(function(){sendResponse(undefined);},0);
+ };
+ window.__vgFireInstalled=function(reason){
+   installedListeners.forEach(function(f){try{f({reason:reason});}catch(e){}});};
+ window.__vgFireAlarm=function(name){
+   alarmListeners.forEach(function(f){try{f({name:name});}catch(e){}});};
+ window.__vgStorageChanged=function(key,value){
+   var extId=key.split(':')[0],k=key.substring(extId.length+1),changes={};
+   var v=null;try{v=value===null?null:JSON.parse(value);}catch(e){v=value;}
+   changes[k]={newValue:v};
+   storageListeners.forEach(function(f){try{f(changes,'local');}catch(e){}});};
+ function makeStorage(prefix){
    return {
-   runtime:{
-     id:extId,
-     getURL:function(p){return p;},
-     getManifest:function(){return {};},
-     sendMessage:function(){var cb=arguments[arguments.length-1];
-       if(typeof cb==='function')setTimeout(function(){cb(undefined);},0);},
-     onMessage:{addListener:function(f){listeners.push(f);},removeListener:function(){}},
-     connect:function(){return {postMessage:function(){},disconnect:function(){},
-       onMessage:{addListener:function(){}},onDisconnect:{addListener:function(){}}};}
-   },
-   storage:{local:{
      get:function(keys,cb){var out={};try{
        var list=Array.isArray(keys)?keys:(typeof keys==='string'?[keys]:Object.keys(keys||{}));
+       if(keys===null||keys===undefined)list=[];
        list.forEach(function(k){var v=window.VidGrabExt?VidGrabExt.storageGet(prefix+k):null;
          if(v!==null&&v!==undefined){try{out[k]=JSON.parse(v);}catch(e){out[k]=v;}}
          else if(keys&&typeof keys==='object'&&!Array.isArray(keys))out[k]=keys[k];});
@@ -487,15 +556,115 @@ object Extensions {
      if(typeof cb==='function')setTimeout(cb,0); return Promise.resolve();},
      remove:function(keys,cb){try{(Array.isArray(keys)?keys:[keys]).forEach(function(k){
        if(window.VidGrabExt)VidGrabExt.storageRemove(prefix+k);});}catch(e){}
-     if(typeof cb==='function')setTimeout(cb,0); return Promise.resolve();}
-   }},
-   i18n:{getMessage:function(k){return k;},getUILanguage:function(){return navigator.language;}},
-   extension:{getURL:function(p){return p;}}
+     if(typeof cb==='function')setTimeout(cb,0); return Promise.resolve();},
+     clear:function(cb){if(typeof cb==='function')setTimeout(cb,0);return Promise.resolve();}
+   };
+ }
+ window.__vgMakeChrome=function(extId){
+   window.__vgCurrentExt=extId;
+   var prefix=extId+':';
+   var locales=null;
+   function loadLocales(){if(locales!==null)return locales;locales={};
+     try{['en','en_US','en_GB'].forEach(function(loc){
+       if(Object.keys(locales).length)return;
+       var text=window.VidGrabExt?VidGrabExt.readFile(extId,'_locales/'+loc+'/messages.json'):null;
+       if(text)locales=JSON.parse(text);});}catch(e){}
+     return locales;}
+   return {
+   runtime:{
+     id:extId,
+     getURL:function(p){return 'https://extension.vidgrab/'+extId+'/'+String(p||'').replace(/^\//,'');},
+     getManifest:function(){try{var t=VidGrabExt.readFile(extId,'manifest.json');
+       return t?JSON.parse(t):{};}catch(e){return {};}},
+     sendMessage:function(){
+       var args=[].slice.call(arguments),cb=null;
+       if(typeof args[args.length-1]==='function')cb=args.pop();
+       var msg=args.length>1?args[1]:args[0];
+       if(cb){var id=cbSeq++;callbacks[id]=cb;
+         try{VidGrabExt.sendMessage(extId,JSON.stringify(msg===undefined?null:msg),id);}
+         catch(e){setTimeout(function(){cb(undefined);},0);}
+         return undefined;}
+       return new Promise(function(res){var pid=cbSeq++;callbacks[pid]=res;
+         try{VidGrabExt.sendMessage(extId,JSON.stringify(msg===undefined?null:msg),pid);}
+         catch(e){res(undefined);}});
+     },
+     onMessage:{addListener:function(f){(msgListeners[extId]=msgListeners[extId]||[]).push(f);},
+       removeListener:function(f){var a=msgListeners[extId]||[];var i=a.indexOf(f);if(i>=0)a.splice(i,1);},
+       hasListener:function(f){return (msgListeners[extId]||[]).indexOf(f)>=0;}},
+     onInstalled:{addListener:function(f){installedListeners.push(f);}},
+     onStartup:{addListener:function(){}},
+     connect:function(){
+       var portListeners=[];
+       return {name:'',postMessage:function(m){
+           try{VidGrabExt.sendMessage(extId,JSON.stringify(m),-1);}catch(e){}},
+         disconnect:function(){},
+         onMessage:{addListener:function(f){portListeners.push(f);}},
+         onDisconnect:{addListener:function(){}}};}
+   },
+   storage:{
+     local:makeStorage(prefix),sync:makeStorage(prefix+'sync:'),session:makeStorage(prefix+'session:'),
+     onChanged:{addListener:function(f){storageListeners.push(f);}}
+   },
+   i18n:{getMessage:function(k,subs){var m=loadLocales()[k];
+       var text=m&&m.message?m.message:k;
+       if(subs){(Array.isArray(subs)?subs:[subs]).forEach(function(v,i){
+         text=text.replace('$'+(i+1),v);});}
+       return text;},
+     getUILanguage:function(){return navigator.language;},
+     getAcceptLanguages:function(cb){if(cb)cb([navigator.language]);}},
+   alarms:{
+     create:function(name,info){if(typeof name==='object'){info=name;name='';}
+       info=info||{};var delay=info.delayInMinutes?info.delayInMinutes*60000:
+         (info.when?Math.max(0,info.when-Date.now()):0);
+       var period=info.periodInMinutes?info.periodInMinutes*60000:0;
+       try{VidGrabExt.alarm(extId,name||'',delay,period);}catch(e){}},
+     clear:function(name,cb){try{VidGrabExt.clearAlarm(extId,name||'');}catch(e){}
+       if(cb)cb(true);return Promise.resolve(true);},
+     onAlarm:{addListener:function(f){alarmListeners.push(f);}}
+   },
+   notifications:{
+     create:function(id,options,cb){if(typeof id==='object'){options=id;id='';}
+       try{VidGrabExt.notify(extId,(options&&options.title)||'',
+         (options&&options.message)||'');}catch(e){}
+       if(typeof cb==='function')cb(id||'');return Promise.resolve(id||'');},
+     clear:function(id,cb){if(cb)cb(true);return Promise.resolve(true);}
+   },
+   declarativeNetRequest:{
+     updateDynamicRules:function(options,cb){
+       try{var current=JSON.parse(VidGrabExt.getDnr(extId)||'[]');
+         var remove=(options&&options.removeRuleIds)||[];
+         current=current.filter(function(r){return remove.indexOf(r.id)<0;});
+         current=current.concat((options&&options.addRules)||[]);
+         VidGrabExt.updateDnr(extId,JSON.stringify(current));}catch(e){}
+       if(typeof cb==='function')setTimeout(cb,0);return Promise.resolve();},
+     getDynamicRules:function(cb){var rules=[];
+       try{rules=JSON.parse(VidGrabExt.getDnr(extId)||'[]');}catch(e){}
+       if(typeof cb==='function')setTimeout(function(){cb(rules);},0);
+       return Promise.resolve(rules);},
+     updateSessionRules:function(options,cb){
+       return this.updateDynamicRules(options,cb);}
+   },
+   webRequest:{
+     onBeforeRequest:{addListener:function(fn,filter,extra){
+       try{if(extra&&extra.indexOf('blocking')>=0&&filter&&filter.urls)
+         VidGrabExt.registerWebRequest(extId,JSON.stringify(filter.urls));}catch(e){}},
+       removeListener:function(){}},
+     onHeadersReceived:{addListener:function(){},removeListener:function(){}},
+     onCompleted:{addListener:function(){},removeListener:function(){}},
+     onErrorOccurred:{addListener:function(){},removeListener:function(){}}
+   },
+   action:{setBadgeText:function(){},setBadgeBackgroundColor:function(){},
+     onClicked:{addListener:function(){}}},
+   browserAction:{setBadgeText:function(){},onClicked:{addListener:function(){}}},
+   tabs:{query:function(q,cb){var t=[{id:1,url:location.href,title:document.title,active:true}];
+       if(typeof cb==='function')setTimeout(function(){cb(t);},0);return Promise.resolve(t);},
+     getCurrent:function(cb){var t={id:1,url:location.href};
+       if(typeof cb==='function')setTimeout(function(){cb(t);},0);return Promise.resolve(t);}},
+   extension:{getURL:function(p){return 'https://extension.vidgrab/'+extId+'/'+String(p||'').replace(/^\//,'');}}
    };
  };
- window.chrome=window.chrome||window.__vgMakeChrome('vidgrab-extension');
+ window.chrome=window.chrome&&window.chrome.runtime?window.chrome:window.__vgMakeChrome('vidgrab-extension');
  if(typeof window.browser==='undefined')window.browser=chrome;
- // Userscript GM_* basics.
  window.GM_getValue=function(k,d){try{var v=window.VidGrabExt?VidGrabExt.storageGet('gm:'+k):null;
    return v===null||v===undefined?d:JSON.parse(v);}catch(e){return d;}};
  window.GM_setValue=function(k,v){try{if(window.VidGrabExt)

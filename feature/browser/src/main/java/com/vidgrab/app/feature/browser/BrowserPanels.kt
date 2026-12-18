@@ -108,7 +108,7 @@ fun ShieldsSheet(
                 }
             }
             ShieldToggle(
-                "Block ads & trackers", "Stops known ad and tracking requests",
+                "Block ads & trackers", "Stops ad requests and hides ad boxes on the page",
                 checked = settings.blockAdsTrackers,
             ) { v -> Shields.update { it.copy(blockAdsTrackers = v) }; onSettingsChanged() }
             ShieldToggle(
@@ -293,7 +293,7 @@ fun ExtensionsSheet(onDismiss: () -> Unit, onReload: () -> Unit = {}, onOpenStor
                                 listOfNotNull(
                                     ext.source,
                                     ext.description.takeIf { it.isNotBlank() },
-                                    "background part not run".takeIf { ext.hasBackground },
+                                    "background running".takeIf { ext.hasBackground && ext.enabled },
                                     ext.permissions.takeIf { it.isNotEmpty() }
                                         ?.joinToString(", ", prefix = "Permissions: "),
                                 ).joinToString(" · "),

@@ -97,11 +97,29 @@ object Shields {
         if (!s.enabled || !s.blockAdsTrackers || isDownFor(pageHost)) return false
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
-        if (host == pageHost?.lowercase()) return false
-        if (isTrackerHost(host)) return true
         val path = (uri.path.orEmpty()).lowercase()
-        // Cross-site requests to unmistakable ad/tracking paths.
-        return AD_PATH_MARKERS.any { path.contains(it) } && !isMediaPath(path)
+        val query = (uri.rawQuery.orEmpty()).lowercase()
+        // Media (the thing VidGrab exists to download) is never blocked, even
+        // when an ad network happens to host the file.
+        if (isMediaPath(path)) return false
+        if (isTrackerHost(host)) return true
+        val page = pageHost?.lowercase()?.removePrefix("www.")
+        val firstParty = page != null && (host == page || host.endsWith(".$page") || page.endsWith(".$host"))
+        // Unmistakable ad endpoints are blocked even first-party: many sites
+        // proxy/alias ad scripts through their own domain, which is why ads
+        // were still showing everywhere with the old first-party exemption.
+        if (STRONG_AD_PATH_MARKERS.any { path.contains(it) }) return true
+        if (AD_QUERY_MARKERS.any { query.contains(it) }) return true
+        if (firstParty) return false
+        if (isAdHostLabel(host)) return true
+        return AD_PATH_MARKERS.any { path.contains(it) }
+    }
+
+    /** Subdomain labels that exist only to serve ads/tracking (ads., adserver., …). */
+    private fun isAdHostLabel(host: String): Boolean {
+        val labels = host.split('.')
+        if (labels.size < 3) return false
+        return labels.dropLast(2).any { it in AD_HOST_LABELS }
     }
 
     fun isTrackerHost(host: String): Boolean {
@@ -131,6 +149,12 @@ object Shields {
         return nums[0] == 10 || nums[0] == 127 ||
             (nums[0] == 172 && nums[1] in 16..31) ||
             (nums[0] == 192 && nums[1] == 168)
+    }
+
+    /** Cosmetic script honouring per-site Shields-down hosts. */
+    fun cosmeticScript(): String {
+        val down = _settings.value.downForHosts.joinToString(",") { "'$it'" }
+        return "if(![$down].some(function(h){var x=location.hostname.replace(/^www\./,'');return x===h||x.endsWith('.'+h);})){\n" + COSMETIC_JS + "\n}"
     }
 
     /**
@@ -171,11 +195,73 @@ object Shields {
 }catch(e){}})();
 """
 
-    private val AD_PATH_MARKERS = listOf(
+    // Blocked even when served from the site's own domain.
+    private val STRONG_AD_PATH_MARKERS = listOf(
         "/pagead/", "/adsense/", "/adserver/", "/adservice/", "/doubleclick",
-        "/gtag/js", "/gtm.js", "/analytics.js", "/collect?", "/beacon",
-        "/pixel", "/tr?", "/fbevents", "/hotjar", "/clarity.js",
+        "/adsbygoogle", "/google_ads", "/gpt.js", "/pubads", "/prebid",
+        "/adx/", "/vast/", "/vpaid", "/ads/", "/ad/",
+        "/bannerad", "/advertisement", "/popunder", "/popads", "/propeller", "/monetag",
+        "/gtag/js", "/gtm.js", "/analytics.js", "/fbevents", "/hotjar",
+        "/clarity.js", "/taboola", "/outbrain", "/mgid", "/exoclick",
     )
+
+    private val AD_PATH_MARKERS = listOf(
+        "/collect", "/beacon", "/pixel", "/tr?", "/track", "/tracking",
+        "/analytics", "/metrics", "/telemetry", "/sponsor", "/promo/",
+        "/affiliate", "/clickthrough", "/impression",
+    )
+
+    private val AD_QUERY_MARKERS = listOf(
+        "google_ads", "ad_type=", "adformat=", "adsbygoogle", "doubleclick",
+    )
+
+    private val AD_HOST_LABELS = setOf(
+        "ads", "ad", "adserver", "adservice", "adsystem", "adnxs", "pagead",
+        "syndication", "doubleclick", "analytics", "tracker", "tracking",
+        "pixel", "beacon", "telemetry", "metrics", "sponsored", "banner",
+        "popunder", "popads", "propellerads", "monetag",
+    )
+
+    /**
+     * Cosmetic filtering: network blocking alone leaves the ad boxes (and
+     * first-party/inline ads) on screen, so known ad containers are hidden
+     * and collapsed. A MutationObserver keeps catching ads injected later.
+     * Selectors are specific ad containers only — never video/player elements.
+     */
+    const val COSMETIC_JS = """
+(function(){try{
+ if(window.__vgCosmetic)return; window.__vgCosmetic=true;
+ var css=[
+  'ins.adsbygoogle','ins[data-ad-client]','[data-ad-slot]','[data-ad-client]',
+  '[id^="google_ads"]','[id^="div-gpt-ad"]','[id*="gpt-ad"]','.gpt-ad',
+  'iframe[src*="doubleclick"]','iframe[src*="googlesyndication"]',
+  'iframe[src*="googleadservices"]','iframe[src*="amazon-adsystem"]',
+  'iframe[src*="taboola"]','iframe[src*="outbrain"]','iframe[src*="mgid"]',
+  'iframe[src*="exoclick"]','iframe[src*="propeller"]','iframe[src*="adsterra"]',
+  '.ad-slot','.ad-container','.ad-wrapper','.ad-banner','.ad-box','.ad-unit',
+  '.ad-placeholder','.advertisement','.advertisements','.adsbox','.adbox',
+  '.banner-ad','.sticky-ad','.ad-sticky','.floating-ad','.popup-ad',
+  '[class*="taboola"]','[id^="taboola-"]','.OUTBRAIN','[class*="outbrain"]',
+  '[class*="mgid"]','[id*="mgid"]','[class*="revcontent"]',
+  '[aria-label="Advertisement"]','[aria-label="advertisement"]'
+ ].join(',')+'{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;}';
+ function apply(){
+   try{
+     if(!document.getElementById('vg-cosmetic')){
+       var st=document.createElement('style'); st.id='vg-cosmetic'; st.textContent=css;
+       (document.head||document.documentElement).appendChild(st);
+     }
+   }catch(e){}
+ }
+ apply();
+ try{
+   var mo=new MutationObserver(function(){apply();});
+   mo.observe(document.documentElement,{childList:true,subtree:true});
+   setTimeout(function(){try{mo.disconnect();}catch(e){}},120000);
+ }catch(e){}
+ document.addEventListener('DOMContentLoaded',apply);
+}catch(e){}})();
+"""
 
     /**
      * Well-known ad/tracker hosts (a compact built-in list in the spirit of
@@ -221,5 +307,47 @@ object Shields {
         "popads.net", "propellerads.com", "adsterra.com", "exoclick.com",
         "juicyads.com", "trafficjunky.net", "ero-advertising.com",
         "hilltopads.com", "clickadu.com", "adcash.com", "yllix.com",
+        "monetag.com", "popcash.net", "popmyads.com", "ad-maven.com",
+        "admaven.com", "galaksion.com", "evadav.com", "pushnami.com",
+        "notifpush.com", "pushpushgo.com", "sendpulse.com",
+        "adroll.com", "adition.com", "adblade.com", "adgebra.com",
+        "adform.com", "adskeeper.com", "adspyglass.com", "adsupply.com",
+        "adtelligent.com", "advidi.com", "affinity.com", "audiencex.com",
+        "bidvertiser.com", "buysellads.com", "carbonads.com", "chitika.com",
+        "clicksor.com", "coinzilla.com", "content.ad", "cpalead.com",
+        "dianomi.com", "disqusads.com", "districtm.com", "dotomi.com",
+        "dyntrk.com", "easy-ads.com", "ezoic.com", "ezoic.net",
+        "flashtalking.com", "gumgum.com", "infolinks.com", "innity.com",
+        "intellitxt.com", "kargo.com", "kontera.com", "lijit.com",
+        "liveintent.com", "lotame.com", "medianet.com", "media.net",
+        "mediavine.com", "nextmillennium.com", "nitropay.com", "nativo.com",
+        "onetag.com", "openx.com", "playwire.com", "plista.com",
+        "primis.tech", "qualitrics.com", "rtbhouse.com", "sovrn.com",
+        "spotxchange.com", "spotx.tv", "teads.tv", "teads.com",
+        "tremorhub.com", "triplelift.com", "valueclick.com", "verizonmedia.com",
+        "vidazoo.com", "widespace.com", "xandr.com", "zemanta.com",
+        "zergnet.com", "smaato.net", "smaato.com", "fyber.com",
+        "digitalthrottle.com", "lkqd.net", "springserve.com",
+        "googleads.g.doubleclick.net", "tpc.googlesyndication.com",
+        "fundingchoicesmessages.google.com", "adtrafficquality.google",
+        "ads.google.com", "www.googleadservices.com",
+        "an.facebook.com", "pixel.facebook.com",
+        "events.redditmedia.com", "alb.reddit.com", "ads.reddit.com",
+        "analytics.pinterest.com", "ct.pinterest.com",
+        "ads.snapchat.com", "tr.snapchat.com", "sc-static.net",
+        "ads.yahoo.com", "analytics.yahoo.com", "gemini.yahoo.com",
+        "ads.nexage.com", "ads.pubmatic.com", "ads.rubiconproject.com",
+        "ads.contextweb.com", "ads.criteo.com", "gum.criteo.com",
+        "static.criteo.net", "bidder.criteo.com",
+        "cdn.taboola.com", "trc.taboola.com", "nr.taboola.com",
+        "widgets.outbrain.com", "log.outbrain.com", "amplify.outbrain.com",
+        "jsc.mgid.com", "servicer.mgid.com", "api.mgid.com",
+        "s.exoclick.com", "syndication.exoclick.com", "main.exoclick.com",
+        "a.realsrv.com", "realsrv.com", "tsyndicate.com",
+        "go.oclasrv.com", "oclasrv.com", "go.mnaspm.com",
+        "kiosked.com", "strossle.com", "ligatus.com", "smartclip.net",
+        "freewheel.tv", "fwmrm.net", "innovid.com", "cedexis.com",
+        "moat.com", "z.moatads.com", "px.moatads.com",
+        "securepubads.g.doubleclick.net", "partner.googleadservices.com",
     ).minus("vimeo.com") // never block a video host itself
 }

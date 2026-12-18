@@ -276,8 +276,13 @@ fun BrowserScreen(
     var storeInstallMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // Init before the WebView factory runs so saved Shields/extension state applies to the first page.
-    remember { Shields.init(context); Extensions.init(context); true }
+    remember { Shields.init(context); Extensions.init(context); ExtensionRuntime.init(context); true }
     val shields by Shields.settings.collectAsStateWithLifecycle()
+    val installedExtensions by Extensions.list.collectAsStateWithLifecycle()
+    // Phase 2: keep background workers in step with install/enable/remove.
+    LaunchedEffect(installedExtensions) {
+        if (!silent) ExtensionRuntime.syncWorkers(context)
+    }
     var customView by remember { mutableStateOf<View?>(null) }
     val pageHost = remember { PageHostHolder() }
     var webViewGeneration by remember { mutableStateOf(0) }
@@ -579,6 +584,9 @@ fun BrowserScreen(
                                 if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
                                     WebViewCompat.addDocumentStartJavaScript(this, Shields.FINGERPRINT_JS, setOf("*"))
                                 }
+                                if (!silent && Shields.settings.value.enabled && Shields.settings.value.blockAdsTrackers) {
+                                    WebViewCompat.addDocumentStartJavaScript(this, Shields.cosmeticScript(), setOf("*"))
+                                }
                                 if (silent) WebViewCompat.addDocumentStartJavaScript(this, SILENT_JS, setOf("*"))
                             }
                             if (defaultUserAgent == null) defaultUserAgent = settings.userAgentString
@@ -607,17 +615,9 @@ fun BrowserScreen(
                                 }
                             }, "QtSniffer")
                             addJavascriptInterface(fetcher, "QtFetch")
-                            // chrome.storage.local / GM_* backing store for extensions.
-                            addJavascriptInterface(object {
-                                private val store = ctx.getSharedPreferences("vidgrab_ext_storage", android.content.Context.MODE_PRIVATE)
-                                @JavascriptInterface fun storageGet(key: String): String? = store.getString(key, null)
-                                @JavascriptInterface fun storageSet(key: String, value: String) {
-                                    store.edit().putString(key, value).apply()
-                                }
-                                @JavascriptInterface fun storageRemove(key: String) {
-                                    store.edit().remove(key).apply()
-                                }
-                            }, "VidGrabExt")
+                            // Extension runtime bridge: storage, messaging, DNR, alarms.
+                            ExtensionRuntime.attachPage(this)
+                            addJavascriptInterface(ExtensionRuntime.Bridge(fromBackground = false), "VidGrabExt")
                             fetcher.webView = this
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -672,6 +672,9 @@ fun BrowserScreen(
                                         if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
                                             view.evaluateJavascript(Shields.FINGERPRINT_JS, null)
                                         }
+                                        if (Shields.settings.value.enabled && Shields.settings.value.blockAdsTrackers) {
+                                            view.evaluateJavascript(Shields.cosmeticScript(), null)
+                                        }
                                         runCatching { Extensions.injectionScript(url) }.getOrNull()?.let { view.evaluateJavascript(it, null) }
                                     }
                                     grabHtml(view, vm)
@@ -693,7 +696,12 @@ fun BrowserScreen(
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                                     runCatching {
                                         val u = request.url.toString()
-                                        if (!request.isForMainFrame && Shields.shouldBlock(u, pageHost.host)) {
+                                        // Phase 3: extension DNR/webRequest rules first; an
+                                        // explicit extension allow beats Shields.
+                                        val extDecision = if (!request.isForMainFrame)
+                                            ExtensionRuntime.networkDecision(u, pageHost.host) else null
+                                        if (!request.isForMainFrame && extDecision != false &&
+                                            (extDecision == true || Shields.shouldBlock(u, pageHost.host))) {
                                             vm.onBlocked()
                                             return@runCatching WebResourceResponse(
                                                 "text/plain", "utf-8", 403, "Blocked by Shields",

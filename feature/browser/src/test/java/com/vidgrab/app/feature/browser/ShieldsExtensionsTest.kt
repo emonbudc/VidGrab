@@ -18,6 +18,19 @@ class ShieldsExtensionsTest {
     }
 
     @Test
+    fun `shields block first party ad endpoints and ad subdomains but keep media`() {
+        assertTrue(Shields.shouldBlock("https://news.site/ads/banner.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://news.site/pagead/show_ads.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://ads.news-cdn.com/x.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://cdn.monetag.com/tag.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://news.site/video.mp4", "news.site"))
+        assertFalse(Shields.shouldBlock("https://ads.example.com/movie.m3u8", "news.site"))
+        assertFalse(Shields.shouldBlock("https://news.site/article/advertising-history", "news.site"))
+        assertTrue(Shields.COSMETIC_JS.contains("adsbygoogle"))
+        assertTrue(Shields.cosmeticScript().contains("location.hostname"))
+    }
+
+    @Test
     fun `https upgrade skips local addresses`() {
         assertEquals("https://example.com/a", Shields.upgradeToHttps("http://example.com/a"))
         assertEquals("http://192.168.1.5/a", Shields.upgradeToHttps("http://192.168.1.5/a"))
@@ -83,6 +96,24 @@ class ShieldsExtensionsTest {
         )
         assertEquals(listOf("Dark Example"), meta["name"])
         assertEquals(2, meta["match"]?.size)
+    }
+
+    @Test
+    fun `dnr url filters and rules match like chrome`() {
+        assertTrue(DnrRule.urlFilterMatches("||ads.example.com^", "https://ads.example.com/banner.js"))
+        assertTrue(DnrRule.urlFilterMatches("||example.com/ads/*", "https://www.example.com/ads/x.js"))
+        assertFalse(DnrRule.urlFilterMatches("||ads.example.com^", "https://example.com/page"))
+        assertTrue(DnrRule.urlFilterMatches("|https://tracker.test/pixel*", "https://tracker.test/pixel?id=1"))
+        val rules = ExtensionRuntime.parseDnrRules(
+            "[{\"id\":1,\"priority\":2,\"action\":{\"type\":\"block\"}," +
+                "\"condition\":{\"urlFilter\":\"||doubleclick.net^\"}}," +
+                "{\"id\":2,\"priority\":1,\"action\":{\"type\":\"allow\"}," +
+                "\"condition\":{\"requestDomains\":[\"example.com\"]}}]",
+        )
+        assertEquals(2, rules.size)
+        assertTrue(rules[0].matches("https://ad.doubleclick.net/x", "news.site"))
+        assertFalse(rules[0].matches("https://cdn.example.com/x", "news.site"))
+        assertTrue(rules[1].matches("https://cdn.example.com/x", "news.site"))
     }
 
     @Test
