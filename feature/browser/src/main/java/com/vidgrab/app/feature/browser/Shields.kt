@@ -110,8 +110,17 @@ object Shields {
         // were still showing everywhere with the old first-party exemption.
         if (STRONG_AD_PATH_MARKERS.any { path.contains(it) }) return true
         if (AD_QUERY_MARKERS.any { query.contains(it) }) return true
+        // A site's own /ads/ folder is only blocked when the file itself is
+        // ad-named; plain /ad/ or /ads/ paths also hold legitimate site JS.
+        if (path.contains("/ads/") && AD_FILENAME.containsMatchIn(path.substringAfterLast('/'))) return true
         if (firstParty) return false
         if (isAdHostLabel(host)) return true
+        if (path.contains("/ads/")) return true
+        // Generic markers (/track, /collect, /pixel…) must never stop code or
+        // data a page runs on: third-party CDNs serve real JS/CSS/JSON/WASM
+        // from such paths, and blocking them broke whole sites (v1.3.0).
+        // Specific ad scripts above and known tracker hosts still block.
+        if (isCodeOrDataPath(path)) return false
         return AD_PATH_MARKERS.any { path.contains(it) }
     }
 
@@ -126,6 +135,10 @@ object Shields {
         val h = host.lowercase()
         return TRACKER_HOSTS.any { h == it || h.endsWith(".$it") }
     }
+
+    private fun isCodeOrDataPath(path: String): Boolean =
+        listOf(".js", ".mjs", ".css", ".json", ".wasm", ".map")
+            .any { path.endsWith(it) }
 
     private fun isMediaPath(path: String): Boolean =
         listOf(".mp4", ".m4v", ".webm", ".m3u8", ".mp3", ".m4a", ".jpg", ".jpeg", ".png", ".webp", ".gif")
@@ -178,11 +191,8 @@ object Shields {
      return origToDataURL.apply(copy,arguments);
    }}catch(e){}
    return origToDataURL.apply(this,arguments);};
- var origGetImageData=CanvasRenderingContext2D.prototype.getImageData;
- CanvasRenderingContext2D.prototype.getImageData=function(){
-   var img=origGetImageData.apply(this,arguments);
-   try{noise(img.data);}catch(e){}
-   return img;};
+ // getImageData is left alone: mutating readback breaks canvas apps,
+ // editors and captchas. Only toDataURL on a copy is farbled.
  function maskGL(proto){if(!proto)return; var orig=proto.getParameter;
    proto.getParameter=function(p){
      if(p===37445)return 'VidGrab';            // UNMASKED_VENDOR_WEBGL
@@ -190,8 +200,6 @@ object Shields {
      return orig.apply(this,arguments);};}
  if(window.WebGLRenderingContext)maskGL(WebGLRenderingContext.prototype);
  if(window.WebGL2RenderingContext)maskGL(WebGL2RenderingContext.prototype);
- try{Object.defineProperty(navigator,'hardwareConcurrency',{get:function(){return 4;}});}catch(e){}
- try{Object.defineProperty(navigator,'deviceMemory',{get:function(){return 4;}});}catch(e){}
 }catch(e){}})();
 """
 
@@ -199,11 +207,18 @@ object Shields {
     private val STRONG_AD_PATH_MARKERS = listOf(
         "/pagead/", "/adsense/", "/adserver/", "/adservice/", "/doubleclick",
         "/adsbygoogle", "/google_ads", "/gpt.js", "/pubads", "/prebid",
-        "/adx/", "/vast/", "/vpaid", "/ads/", "/ad/",
-        "/bannerad", "/advertisement", "/popunder", "/popads", "/propeller", "/monetag",
-        "/gtag/js", "/gtm.js", "/analytics.js", "/fbevents", "/hotjar",
-        "/clarity.js", "/taboola", "/outbrain", "/mgid", "/exoclick",
+        "/adx/", "/vast/", "/vpaid",
+        "/bannerad", "/popunder", "/popads", "/propeller", "/monetag",
+        "/exoclick",
+        // Not here on purpose: generic /ad/ and /ads/ (legit site JS lives
+        // there), /advertisement (article slugs), and analytics/tag-manager
+        // JS (gtm/gtag/analytics/fbevents/hotjar/clarity) — first-party
+        // copies are often load-bearing for consent and site features, and
+        // the third-party originals are blocked by host below.
     )
+
+    // Ad-named files only ("ad.js", "banner-ad.js"); never "load.js"/"shadow.js".
+    private val AD_FILENAME = Regex("""(^|[-_.])ads?([-_.]|$)|banner|sponsor|promo|popunder|popads""")
 
     private val AD_PATH_MARKERS = listOf(
         "/collect", "/beacon", "/pixel", "/tr?", "/track", "/tracking",
@@ -216,10 +231,11 @@ object Shields {
     )
 
     private val AD_HOST_LABELS = setOf(
-        "ads", "ad", "adserver", "adservice", "adsystem", "adnxs", "pagead",
+        "ads", "adserver", "adservice", "adsystem", "adnxs", "pagead",
         "syndication", "doubleclick", "analytics", "tracker", "tracking",
-        "pixel", "beacon", "telemetry", "metrics", "sponsored", "banner",
-        "popunder", "popads", "propellerads", "monetag",
+        "telemetry", "popunder", "popads", "propellerads", "monetag",
+        // Not labels: ad, banner, metrics, pixel, beacon, sponsored — too
+        // often legitimate site/CDN subdomains serving real JS.
     )
 
     /**
@@ -239,7 +255,7 @@ object Shields {
   'iframe[src*="taboola"]','iframe[src*="outbrain"]','iframe[src*="mgid"]',
   'iframe[src*="exoclick"]','iframe[src*="propeller"]','iframe[src*="adsterra"]',
   '.ad-slot','.ad-container','.ad-wrapper','.ad-banner','.ad-box','.ad-unit',
-  '.ad-placeholder','.advertisement','.advertisements','.adsbox','.adbox',
+  '.ad-placeholder','.advertisement','.advertisements',
   '.banner-ad','.sticky-ad','.ad-sticky','.floating-ad','.popup-ad',
   '[class*="taboola"]','[id^="taboola-"]','.OUTBRAIN','[class*="outbrain"]',
   '[class*="mgid"]','[id*="mgid"]','[class*="revcontent"]',
@@ -283,7 +299,7 @@ object Shields {
         "fullstory.com", "edge.fullstory.com",
         "mouseflow.com", "luckyorange.com", "crazyegg.com",
         "scorecardresearch.com", "quantserve.com", "quantcount.com",
-        "comscore.com", "chartbeat.com", "parsely.com",
+        "chartbeat.com", "parsely.com",
         "amazon-adsystem.com", "assoc-amazon.com",
         "criteo.com", "criteo.net", "taboola.com", "outbrain.com",
         "mgid.com", "revcontent.com", "adnxs.com", "adsrvr.org",
@@ -292,14 +308,11 @@ object Shields {
         "indexww.com", "3lift.com", "bidswitch.net", "contextweb.com",
         "zedo.com", "adtech.de", "advertising.com", "moatads.com",
         "doubleverify.com", "iasds01.com", "adsafeprotected.com",
-        "newrelic.com", "nr-data.net", "sentry.io", "bugsnag.com",
-        "onesignal.com", "pushwoosh.com", "intercom.io", "widget.intercom.io",
-        "crisp.chat", "tawk.to", "zdassets.com", "zopim.com",
-        "yandex.ru", "mc.yandex.ru", "metrika.yandex.ru",
-        "baidu.com", "hm.baidu.com", "cnzz.com",
-        "vimeo.com", "f.vimeocdn.com", // player analytics beacons are on player.vimeo.com; keep host exact-match safe below
-        "scorecardresearch.com", "imrworldwide.com", "nielsen.com",
-        "kochava.com", "adjust.com", "appsflyer.com", "branch.io",
+        
+        "mc.yandex.ru", "metrika.yandex.ru",
+        "hm.baidu.com", "cnzz.com",
+        
+        
         "singular.net", "tenjin.io", "appmetrica.yandex.ru",
         "adcolony.com", "applovin.com", "unityads.unity3d.com",
         "inmobi.com", "mopub.com", "chartboost.com", "vungle.com",
@@ -309,7 +322,7 @@ object Shields {
         "hilltopads.com", "clickadu.com", "adcash.com", "yllix.com",
         "monetag.com", "popcash.net", "popmyads.com", "ad-maven.com",
         "admaven.com", "galaksion.com", "evadav.com", "pushnami.com",
-        "notifpush.com", "pushpushgo.com", "sendpulse.com",
+        
         "adroll.com", "adition.com", "adblade.com", "adgebra.com",
         "adform.com", "adskeeper.com", "adspyglass.com", "adsupply.com",
         "adtelligent.com", "advidi.com", "affinity.com", "audiencex.com",
@@ -322,19 +335,19 @@ object Shields {
         "liveintent.com", "lotame.com", "medianet.com", "media.net",
         "mediavine.com", "nextmillennium.com", "nitropay.com", "nativo.com",
         "onetag.com", "openx.com", "playwire.com", "plista.com",
-        "primis.tech", "qualitrics.com", "rtbhouse.com", "sovrn.com",
+        "rtbhouse.com", "sovrn.com",
         "spotxchange.com", "spotx.tv", "teads.tv", "teads.com",
         "tremorhub.com", "triplelift.com", "valueclick.com", "verizonmedia.com",
         "vidazoo.com", "widespace.com", "xandr.com", "zemanta.com",
         "zergnet.com", "smaato.net", "smaato.com", "fyber.com",
         "digitalthrottle.com", "lkqd.net", "springserve.com",
         "googleads.g.doubleclick.net", "tpc.googlesyndication.com",
-        "fundingchoicesmessages.google.com", "adtrafficquality.google",
+        "adtrafficquality.google",
         "ads.google.com", "www.googleadservices.com",
         "an.facebook.com", "pixel.facebook.com",
         "events.redditmedia.com", "alb.reddit.com", "ads.reddit.com",
         "analytics.pinterest.com", "ct.pinterest.com",
-        "ads.snapchat.com", "tr.snapchat.com", "sc-static.net",
+        
         "ads.yahoo.com", "analytics.yahoo.com", "gemini.yahoo.com",
         "ads.nexage.com", "ads.pubmatic.com", "ads.rubiconproject.com",
         "ads.contextweb.com", "ads.criteo.com", "gum.criteo.com",
@@ -349,5 +362,5 @@ object Shields {
         "freewheel.tv", "fwmrm.net", "innovid.com", "cedexis.com",
         "moat.com", "z.moatads.com", "px.moatads.com",
         "securepubads.g.doubleclick.net", "partner.googleadservices.com",
-    ).minus("vimeo.com") // never block a video host itself
+    )
 }

@@ -31,6 +31,26 @@ class ShieldsExtensionsTest {
     }
 
     @Test
+    fun `shields do not block site js css or functional hosts`() {
+        // v1.3.0 overblocking: generic markers and functional hosts broke sites.
+        assertFalse(Shields.shouldBlock("https://news.site/ad/app.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://news.site/ads/load.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://news.site/gtm.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://cdn.third-party.com/track/player.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://cdn.third-party.com/collect/config.json", "news.site"))
+        assertFalse(Shields.shouldBlock("https://browser.sentry.io/bundle.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://widget.intercom.io/widget.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://api.map.baidu.com/api.js", "news.site"))
+        assertFalse(Shields.shouldBlock("https://news.site/advertisement-history", "news.site"))
+        // Ads still blocked.
+        assertTrue(Shields.shouldBlock("https://news.site/ads/banner.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://cdn.third-party.com/ads/anything.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://www.googletagmanager.com/gtm.js", "news.site"))
+        assertTrue(Shields.shouldBlock("https://cdn.third-party.com/pixel/collect", "news.site"))
+    }
+
+    @Test
     fun `https upgrade skips local addresses`() {
         assertEquals("https://example.com/a", Shields.upgradeToHttps("http://example.com/a"))
         assertEquals("http://192.168.1.5/a", Shields.upgradeToHttps("http://192.168.1.5/a"))
