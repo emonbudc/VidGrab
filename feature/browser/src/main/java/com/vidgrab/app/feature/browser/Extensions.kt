@@ -152,12 +152,7 @@ object Extensions {
             val url = rawUrl.trim()
             val storeId = chromeWebStoreId(url)
             val (downloadUrl, source, name) = when {
-                storeId != null -> Triple(
-                    "https://clients2.google.com/service/update2/crx?response=redirect" +
-                        "&prodversion=120.0&acceptformat=crx2,crx3" +
-                        "&x=id%3D$storeId%26installsource%3Dondemand%26uc",
-                    "Chrome Web Store", "$storeId.crx",
-                )
+                storeId != null -> Triple(crxDownloadUrls(storeId).first(), "Chrome Web Store", "$storeId.crx")
                 url.startsWith("http") -> Triple(
                     url,
                     runCatching { java.net.URI(url).host }.getOrNull() ?: "URL",
@@ -165,8 +160,20 @@ object Extensions {
                 )
                 else -> error("Paste a direct .zip/.xpi/.crx/.user.js link or a Chrome Web Store link")
             }
-            val bytes = download(downloadUrl)
-            installBytes(bytes, name, source).getOrThrow()
+            // Store downloads: try each endpoint variant until a real package
+            // (CRX/ZIP magic) arrives. Google answers stale prodversion or a
+            // mobile UA with an empty/XML body, which used to surface as the
+            // misleading "No manifest.json" error for every extension.
+            val candidates = if (storeId != null) crxDownloadUrls(storeId) else listOf(downloadUrl)
+            var lastError: Throwable? = null
+            for (candidate in candidates) {
+                try {
+                    val bytes = download(candidate)
+                    if (storeId != null && !isPackageBytes(bytes)) error("Store returned no package (empty or blocked response)")
+                    return@runCatching installBytes(bytes, name, source).getOrThrow()
+                } catch (e: Throwable) { lastError = e }
+            }
+            throw lastError ?: error("Extension download failed")
         }
     }
 
@@ -176,12 +183,15 @@ object Extensions {
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000; readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) VidGrab")
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
             }
             val code = conn.responseCode
             if (code in 300..399) {
-                current = conn.getHeaderField("Location") ?: error("Download failed (redirect without location)")
+                val loc = conn.getHeaderField("Location") ?: error("Download failed (redirect without location)")
+                current = java.net.URI(current).resolve(loc).toString()
                 conn.disconnect()
+            } else if (code == 204) {
+                conn.disconnect(); error("Download failed (empty response)")
             } else if (code in 200..299) {
                 val bytes = conn.inputStream.use { it.readBytes() }
                 conn.disconnect()
@@ -194,6 +204,25 @@ object Extensions {
         }
         error("Too many redirects")
     }
+
+    /** CRX download endpoints, newest parameters first, legacy last. */
+    fun crxDownloadUrls(id: String): List<String> {
+        val x = "x=id%3D$id%26installsource%3Dondemand%26uc"
+        return listOf(
+            "https://clients2.google.com/service/update2/crx?response=redirect&os=win&arch=x64" +
+                "&os_arch=x86_64&nacl_arch=x86-64&prod=chromiumcrx&prodchannel=unknown" +
+                "&prodversion=140.0.0.0&acceptformat=crx2,crx3&$x",
+            "https://update.googleapis.com/service/update2/crx?response=redirect&prod=chromiumcrx" +
+                "&prodversion=140.0.0.0&acceptformat=crx2,crx3&$x",
+            "https://clients2.google.com/service/update2/crx?response=redirect" +
+                "&prodversion=140.0&acceptformat=crx2,crx3&$x",
+        )
+    }
+
+    /** True for CRX (Cr24) or ZIP (PK) package bytes. */
+    fun isPackageBytes(bytes: ByteArray): Boolean =
+        bytes.size > 4 && ((bytes[0] == 'C'.code.toByte() && bytes[1] == 'r'.code.toByte()) ||
+            (bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()))
 
     /** chromewebstore.google.com/detail/<slug>/<id> or the old store URL. */
     fun chromeWebStoreId(url: String): String? {
@@ -272,8 +301,8 @@ object Extensions {
             }
             // manifest.json may sit at the root or one folder deep.
             val manifestFile = File(staging, "manifest.json").takeIf { it.exists() }
-                ?: staging.walkTopDown().maxDepth(2).firstOrNull { it.name == "manifest.json" }
-                ?: error("No manifest.json in this package — not a browser extension")
+                ?: staging.walkTopDown().maxDepth(4).firstOrNull { it.name == "manifest.json" }
+                ?: error("No manifest.json in this package — themes and non-extension files cannot be installed")
             val base = manifestFile.parentFile ?: staging
             val manifest = JSONObject(manifestFile.readText())
             val name = resolveManifestString(manifest.optString("name"), base)

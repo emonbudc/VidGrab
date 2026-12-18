@@ -57,6 +57,18 @@ class ShieldsExtensionsTest {
     }
 
     @Test
+    fun `crx download urls use current parameters and package magic is checked`() {
+        val urls = Extensions.crxDownloadUrls("cjpalhdlnbpafiamejdnhcphjbkeiagm")
+        assertTrue(urls.size >= 2)
+        assertTrue(urls.all { it.contains("cjpalhdlnbpafiamejdnhcphjbkeiagm") && it.contains("acceptformat=crx2,crx3") })
+        assertFalse(urls.first().contains("prodversion=120"))
+        assertTrue(Extensions.isPackageBytes("Cr24xxxx".toByteArray()))
+        assertTrue(Extensions.isPackageBytes(byteArrayOf(0x50,0x4B,3,4,0)))
+        assertFalse(Extensions.isPackageBytes("<?xml version".toByteArray()))
+        assertFalse(Extensions.isPackageBytes(ByteArray(0)))
+    }
+
+    @Test
     fun `userscript metadata is parsed`() {
         val meta = Extensions.parseUserscriptMeta(
             """
