@@ -154,7 +154,7 @@ object Shields {
     /** Cosmetic script honouring per-site Shields-down hosts. */
     fun cosmeticScript(): String {
         val down = _settings.value.downForHosts.joinToString(",") { "'$it'" }
-        return "if(![$down].some(function(h){var x=location.hostname.replace(/^www\./,'');return x===h||x.endsWith('.'+h);})){\n" + COSMETIC_JS + "\n}"
+        return "if(![$down].some(function(h){var x=location.hostname.replace(/^www\\./,'');return x===h||x.endsWith('.'+h);})){\n" + COSMETIC_JS + "\n}"
     }
 
     /**
