@@ -33,7 +33,7 @@ import java.io.File
  * thread, so a registered blocking listener blocks its URL patterns.
  */
 object ExtensionRuntime {
-    private val main = Handler(Looper.getMainLooper())
+    private val main: Handler by lazy { Handler(Looper.getMainLooper()) }
     private var appContext: Context? = null
     private var pageView: WebView? = null
     private val backgrounds = mutableMapOf<String, WebView>()
