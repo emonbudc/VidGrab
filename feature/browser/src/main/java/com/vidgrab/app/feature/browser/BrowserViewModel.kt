@@ -54,6 +54,8 @@ data class BrowserUi(
     val pageMedia: PageMedia? = null,
     val pageImage: String? = null,
     val sniffed: List<SniffedMedia> = emptyList(),
+    /** Ad/tracker requests Shields stopped on the current page. */
+    val blockedOnPage: Int = 0,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -96,7 +98,7 @@ class BrowserViewModel(
             else {
                 val recent = System.currentTimeMillis() - 3000
                 frames.clear()
-                s.copy(url = url, mainVideo = null, pageMedia = null, pageImage = null, sniffed = s.sniffed.filter { it.seenAt >= recent })
+                s.copy(url = url, mainVideo = null, pageMedia = null, pageImage = null, blockedOnPage = 0, sniffed = s.sniffed.filter { it.seenAt >= recent })
             }
         }
     }
@@ -144,6 +146,12 @@ class BrowserViewModel(
             ),
         )
         return true
+    }
+
+    /** A request Shields stopped (called from the WebView network thread). */
+    fun onBlocked() {
+        _ui.update { it.copy(blockedOnPage = it.blockedOnPage + 1) }
+        Shields.countBlocked()
     }
 
     fun onProgress(p: Int, canGoBack: Boolean, canGoForward: Boolean) =

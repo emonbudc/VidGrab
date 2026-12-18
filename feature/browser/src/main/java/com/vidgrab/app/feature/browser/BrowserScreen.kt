@@ -236,6 +236,11 @@ fun BrowserScreen(
     var editing by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
+    var shieldsSheet by remember { mutableStateOf(false) }
+    var extensionsSheet by remember { mutableStateOf(false) }
+    // Init before the WebView factory runs so saved Shields/extension state applies to the first page.
+    remember { Shields.init(context); Extensions.init(context); true }
+    val shields by Shields.settings.collectAsStateWithLifecycle()
     var customView by remember { mutableStateOf<View?>(null) }
     val focusRequester = remember { FocusRequester() }
 
@@ -253,7 +258,7 @@ fun BrowserScreen(
         keyboard?.hide()
         home = false
         webView?.onResume()
-        webView?.loadUrl(if (Urls.looksLikeUrl(t)) Urls.normalize(t) else Urls.googleSearch(t))
+        webView?.loadUrl(Shields.upgradeToHttps(if (Urls.looksLikeUrl(t)) Urls.normalize(t) else Urls.googleSearch(t)))
     }
 
     fun goHome() {
@@ -354,7 +359,32 @@ fun BrowserScreen(
                             color = if (home) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f).padding(start = 10.dp),
                         )
-                        if (!home) QtIconButton(QtIcons.Refresh, "Reload", { webView?.reload() }, size = 44.dp, iconSize = 18.dp)
+                        if (!home) {
+                            // Brave-style Shields button in the (top) address bar, with blocked count.
+                            val shieldsActive = shields.enabled && !Shields.isDownFor(Urls.host(ui.url))
+                            Box {
+                                QtIconButton(
+                                    QtIcons.Shield,
+                                    "Shields ${if (shieldsActive) "up" else "down"}, ${ui.blockedOnPage} blocked",
+                                    { shieldsSheet = true },
+                                    size = 44.dp, iconSize = 19.dp,
+                                    tint = if (shieldsActive) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (shieldsActive && ui.blockedOnPage > 0) {
+                                    Text(
+                                        if (ui.blockedOnPage > 99) "99+" else "${ui.blockedOnPage}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            QtIconButton(QtIcons.Refresh, "Reload", { webView?.reload() }, size = 44.dp, iconSize = 18.dp)
+                        }
                     }
                 }
                 if (isTab && !home) QtIconButton(QtIcons.Home, "Home", { goHome() }, size = 44.dp, iconSize = 20.dp)
@@ -379,6 +409,10 @@ fun BrowserScreen(
                                 onClick = { menu = false; onLogin(site.id, signedIn) },
                             )
                         }
+                        DropdownMenuItem(text = { Text("Shields") }, leadingIcon = { Icon(QtIcons.Shield, null) },
+                            onClick = { menu = false; shieldsSheet = true })
+                        DropdownMenuItem(text = { Text("Extensions") }, leadingIcon = { Icon(QtIcons.Tune, null) },
+                            onClick = { menu = false; extensionsSheet = true })
                         DropdownMenuItem(text = { Text("Accounts") }, leadingIcon = { Icon(QtIcons.Person, null) },
                             onClick = { menu = false; onOpenAccounts() })
                         DropdownMenuItem(text = { Text("Saved pages") }, leadingIcon = { Icon(QtIcons.Collections, null) },
@@ -427,10 +461,15 @@ fun BrowserScreen(
                             settings.setSupportMultipleWindows(true)
                             // Sign-ins (Facebook, Instagram…) live in the WebView's own cookie store; VidGrab never sees passwords.
                             CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(
+                                this, !(Shields.settings.value.enabled && Shields.settings.value.blockThirdPartyCookies),
+                            )
                             // Run the detector in every frame (embedded players live in iframes) from the very start.
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                 WebViewCompat.addDocumentStartJavaScript(this, SNIFF_JS, setOf("*"))
+                                if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
+                                    WebViewCompat.addDocumentStartJavaScript(this, Shields.FINGERPRINT_JS, setOf("*"))
+                                }
                                 if (silent) WebViewCompat.addDocumentStartJavaScript(this, SILENT_JS, setOf("*"))
                             }
                             vm.userAgent = settings.userAgentString
@@ -458,11 +497,29 @@ fun BrowserScreen(
                                 }
                             }, "QtSniffer")
                             addJavascriptInterface(fetcher, "QtFetch")
+                            // chrome.storage.local / GM_* backing store for extensions.
+                            addJavascriptInterface(object {
+                                private val store = ctx.getSharedPreferences("vidgrab_ext_storage", android.content.Context.MODE_PRIVATE)
+                                @JavascriptInterface fun storageGet(key: String): String? = store.getString(key, null)
+                                @JavascriptInterface fun storageSet(key: String, value: String) {
+                                    store.edit().putString(key, value).apply()
+                                }
+                                @JavascriptInterface fun storageRemove(key: String) {
+                                    store.edit().remove(key).apply()
+                                }
+                            }, "VidGrabExt")
                             fetcher.webView = this
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val u = request.url.toString()
-                                    if (u.startsWith("http")) return false
+                                    if (u.startsWith("http")) {
+                                        val upgraded = Shields.upgradeToHttps(u)
+                                        if (upgraded != u && request.isForMainFrame) {
+                                            view.loadUrl(upgraded)
+                                            return true
+                                        }
+                                        return false
+                                    }
                                     // The invisible page behind the share sheet must never open another app (e.g. Facebook's
                                     // "open in app" bounce); it stays on the web page.
                                     if (silent) {
@@ -495,6 +552,12 @@ fun BrowserScreen(
                                     CookieManager.getInstance().flush()
                                     if (silent) view.evaluateJavascript(SILENT_JS, null)
                                     view.evaluateJavascript(SNIFF_JS, null)
+                                    if (!silent) {
+                                        if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
+                                            view.evaluateJavascript(Shields.FINGERPRINT_JS, null)
+                                        }
+                                        Extensions.injectionScript(url)?.let { view.evaluateJavascript(it, null) }
+                                    }
                                     grabHtml(view, vm)
                                     // Players often inject their config a moment after load.
                                     view.postDelayed({ if (view.url == url) grabHtml(view, vm) }, 2500)
@@ -502,12 +565,21 @@ fun BrowserScreen(
 
                                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                                     vm.onUrlChanged(url, view.title)
+                                    // SPA route changes: run content scripts for the new URL (guarded against repeats).
+                                    if (!silent) Extensions.injectionScript(url)?.let { view.evaluateJavascript(it, null) }
                                     vm.onNavState(view.canGoBack(), view.canGoForward())
                                     view.postDelayed({ if (view.url == url) grabHtml(view, vm) }, 1500)
                                 }
 
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                     val u = request.url.toString()
+                                    if (!request.isForMainFrame && Shields.shouldBlock(u, Urls.host(view.url.orEmpty()))) {
+                                        vm.onBlocked()
+                                        return WebResourceResponse(
+                                            "text/plain", "utf-8", 403, "Blocked by Shields",
+                                            emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
+                                        )
+                                    }
                                     val path = request.url.path.orEmpty().lowercase()
                                     if (path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".m4a") || path.endsWith(".mp3") ||
                                         path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".flv") || path.endsWith(".m3u8") ||
@@ -557,6 +629,8 @@ fun BrowserScreen(
                     onSearch = { address = ""; editing = true },
                     onOpen = { url -> navigateTo(url) },
                     onManage = onOpenSites,
+                    onShields = { shieldsSheet = true },
+                    onExtensions = { extensionsSheet = true },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -584,6 +658,24 @@ fun BrowserScreen(
         }
     }
 
+    if (shieldsSheet) {
+        ShieldsSheet(
+            host = Urls.host(ui.url),
+            blockedOnPage = ui.blockedOnPage,
+            onDismiss = { shieldsSheet = false },
+            onReload = { webView?.reload() },
+            onSettingsChanged = {
+                // Cookie rule applies to the live WebView; the rest applies on reload.
+                webView?.let { wv ->
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(
+                        wv, !(Shields.settings.value.enabled && Shields.settings.value.blockThirdPartyCookies),
+                    )
+                }
+            },
+        )
+    }
+    if (extensionsSheet) ExtensionsSheet(onDismiss = { extensionsSheet = false }, onReload = { webView?.reload() })
+
     // Leaving the browser or the app keeps the sessions too.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { CookieManager.getInstance().flush() }
     DisposableEffect(Unit) {
@@ -603,8 +695,12 @@ private fun BrowserHome(
     onSearch: () -> Unit,
     onOpen: (String) -> Unit,
     onManage: () -> Unit,
+    onShields: () -> Unit = {},
+    onExtensions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val shields by Shields.settings.collectAsStateWithLifecycle()
+    val extensionCount = Extensions.list.collectAsStateWithLifecycle().value.count { it.enabled }
     val cs = MaterialTheme.colorScheme
     val shortcuts = remember(sites, history) {
         val seen = mutableSetOf<String>()
@@ -652,6 +748,38 @@ private fun BrowserHome(
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
+        Spacer(Modifier.height(28.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(cs.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                QtIcons.Shield, null, Modifier.size(24.dp),
+                tint = if (shields.enabled) cs.primary else cs.onSurfaceVariant,
+            )
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    if (shields.enabled) "Shields up" else "Shields off",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    "${shields.totalBlocked} ads & trackers blocked",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                )
+            }
+            Text(
+                "Extensions" + if (extensionCount > 0) " ($extensionCount)" else "",
+                style = MaterialTheme.typography.labelLarge, color = cs.primary,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onExtensions)
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            )
+            Text(
+                "Shields", style = MaterialTheme.typography.labelLarge, color = cs.primary,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onShields)
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            )
         }
         Spacer(Modifier.height(48.dp))
     }
