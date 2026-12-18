@@ -10,3 +10,7 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.core.ktx)
 }
+
+dependencies {
+    testImplementation(libs.org.json)
+}
