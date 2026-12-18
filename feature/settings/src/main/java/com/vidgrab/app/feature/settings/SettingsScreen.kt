@@ -61,6 +61,7 @@ fun SettingsScreen(actions: SettingsActions) {
     var languageDialog by remember { mutableStateOf(false) }
     val updates = org.koin.compose.koinInject<com.vidgrab.app.core.update.UpdateManager>()
     val updateState by updates.state.collectAsStateWithLifecycle()
+    val autoUpdate by updates.autoUpdate.collectAsStateWithLifecycle()
     val updateSummary = when (updateState) {
         is com.vidgrab.app.core.update.UpdateState.Checking -> "Checking…"
         is com.vidgrab.app.core.update.UpdateState.UpToDate -> "You're on the latest version"
@@ -155,6 +156,11 @@ fun SettingsScreen(actions: SettingsActions) {
                         Intent.EXTRA_TEXT, "Download videos and music with VidGrab: https://github.com/emonbudc/VidGrab",
                     ), "Share VidGrab"))
                 }
+                RowDivider()
+                SwitchRow(
+                    "Auto-update", "Download and install new versions automatically",
+                    autoUpdate, QtIcons.Downloading,
+                ) { v -> updates.setAutoUpdate(v) }
                 RowDivider()
                 NavRow(QtIcons.Downloading, "Check for updates", updateSummary) { updates.checkOrShow() }
                 RowDivider()

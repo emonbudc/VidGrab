@@ -73,6 +73,21 @@ class UpdateManager(
     private val _promptVisible = MutableStateFlow(false)
     val promptVisible: StateFlow<Boolean> = _promptVisible
 
+    /**
+     * Auto-update (on by default): a wanted update found on launch downloads and installs by itself
+     * in the background instead of waiting for a tap. The sheet still appears when Android needs the
+     * one-time install permission, or when the download fails. Skipped versions stay skipped.
+     */
+    private val _autoUpdate = MutableStateFlow(prefs.getBoolean(KEY_AUTO_UPDATE, true))
+    val autoUpdate: StateFlow<Boolean> = _autoUpdate
+
+    fun setAutoUpdate(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_UPDATE, enabled).apply()
+        _autoUpdate.value = enabled
+        // Turning it on acts on an update that's already waiting, instead of the next launch.
+        if (enabled) checkOnLaunch(force = true)
+    }
+
     val currentVersionCode: Long get() = packageInfo(context.packageName)?.let(::versionCode) ?: 0
     val currentVersionName: String get() = packageInfo(context.packageName)?.versionName.orEmpty()
 
@@ -83,7 +98,7 @@ class UpdateManager(
         if (isDebuggable && !force) return
         if (System.currentTimeMillis() - prefs.getLong(KEY_LAST_CHECK, 0) < CHECK_INTERVAL_MS && !force) {
             // Still remind about an update that was found recently (and not skipped).
-            prefs.getString(KEY_CACHED, null)?.let(::parse)?.takeIf(::isWanted)?.let(::offer)
+            prefs.getString(KEY_CACHED, null)?.let(::parse)?.takeIf(::isWanted)?.let(::offerOrAuto)
             return
         }
         check(userInitiated = false)
@@ -110,7 +125,8 @@ class UpdateManager(
             val info = json?.let(::parse)
             if (json != null) prefs.edit().putString(KEY_CACHED, json).apply()
             when {
-                info != null && info.versionCode > currentVersionCode && (userInitiated || isWanted(info)) -> offer(info)
+                info != null && info.versionCode > currentVersionCode && (userInitiated || isWanted(info)) ->
+                    if (userInitiated) offer(info) else offerOrAuto(info)
                 userInitiated && json == null -> _state.value = UpdateState.Failed(null, "Couldn't reach GitHub. Check your connection.")
                 userInitiated -> _state.value = UpdateState.UpToDate
                 else -> _state.value = UpdateState.Idle
@@ -154,6 +170,13 @@ class UpdateManager(
         _promptVisible.value = true
     }
 
+    /** Launch-discovered update: auto-update starts it in the background, otherwise the sheet offers it. */
+    private fun offerOrAuto(info: UpdateInfo) {
+        // A version whose auto-update already failed once is offered, not retried silently every launch.
+        if (_autoUpdate.value && prefs.getLong(KEY_AUTO_FAILED, -1) != info.versionCode) start(info, showPrompt = false)
+        else offer(info)
+    }
+
     /** Closes the sheet. A download or install in progress goes on in the background (notification bar). */
     fun later() {
         _promptVisible.value = false
@@ -187,11 +210,13 @@ class UpdateManager(
      * installer. Without the install permission it returns false and remembers the update, so it continues by itself
      * once the permission is granted, even if Android restarted the app meanwhile ([resumeIfPending]).
      */
-    fun start(info: UpdateInfo): Boolean {
-        _promptVisible.value = true
+    fun start(info: UpdateInfo, showPrompt: Boolean = true): Boolean {
+        _promptVisible.value = showPrompt
         if (!canInstall()) {
             prefs.edit().putLong(KEY_RESUME, info.versionCode).apply()
             _state.value = UpdateState.NeedsPermission(info)
+            // Even auto-update can't pass Android's one-time install permission silently: ask once.
+            _promptVisible.value = true
             return false
         }
         prefs.edit().remove(KEY_RESUME).apply()
@@ -209,6 +234,7 @@ class UpdateManager(
                 if (screen != null) onConfirmNeeded(screen) else UpdateInstaller.install(context, apk)
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (!showPrompt) prefs.edit().putLong(KEY_AUTO_FAILED, info.versionCode).apply()
                 Log.w(TAG, "update failed", e)
                 _state.value = UpdateState.Failed(info, FriendlyError.message(e, "Update failed. Please try again."))
                 _promptVisible.value = true
@@ -363,6 +389,9 @@ class UpdateManager(
         private const val TAG = "Update"
         private const val KEY_LAST_CHECK = "last_check"
         private const val KEY_SKIPPED = "skipped_version"
+        private const val KEY_AUTO_UPDATE = "auto_update"
+        /** Version whose background auto-update failed: offered with the sheet next time, not auto-retried. */
+        private const val KEY_AUTO_FAILED = "auto_failed_version"
         private const val KEY_CACHED = "cached_release"
         private const val KEY_LAST_RUN = "last_run_version"
         private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
