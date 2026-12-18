@@ -72,4 +72,16 @@ class ShieldsExtensionsTest {
         assertEquals(listOf("Dark Example"), meta["name"])
         assertEquals(2, meta["match"]?.size)
     }
+
+    @Test
+    fun `chrome web store gets desktop user agent`() {
+        assertTrue(needsDesktopUserAgent("https://chromewebstore.google.com/"))
+        assertTrue(needsDesktopUserAgent("https://chromewebstore.google.com/detail/ublock-origin/cjpalhdlnbpafiamejdnhcphjbkeiagm"))
+        assertTrue(needsDesktopUserAgent("https://chrome.google.com/webstore/detail/x/abc"))
+        assertFalse(needsDesktopUserAgent("https://www.google.com/"))
+        assertFalse(needsDesktopUserAgent("https://example.com/chromewebstore.google.com"))
+        assertEquals(DESKTOP_USER_AGENT, userAgentFor("https://chromewebstore.google.com/", false, "MobileUA"))
+        assertEquals(DESKTOP_USER_AGENT, userAgentFor("https://example.com/", true, "MobileUA"))
+        assertEquals("MobileUA", userAgentFor("https://example.com/", false, "MobileUA"))
+    }
 }

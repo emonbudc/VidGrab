@@ -99,6 +99,24 @@ import org.koin.compose.viewmodel.koinViewModel
 
 private val YT_WATCH = Regex("""youtube\.com/(watch\?|shorts/)|youtu\.be/""")
 
+/** Desktop Chrome identity for sites that refuse mobile browsers outright. */
+internal const val DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+
+/**
+ * The Chrome Web Store serves a "desktop only" wall to mobile user agents, so
+ * store pages always load with a desktop UA (the in-app install bar still
+ * handles the actual extension install).
+ */
+internal fun needsDesktopUserAgent(url: String): Boolean {
+    val host = Urls.host(url) ?: return false
+    return host == "chromewebstore.google.com" ||
+        (host == "chrome.google.com" && url.contains("/webstore"))
+}
+
+internal fun userAgentFor(url: String, desktopMode: Boolean, defaultUserAgent: String?): String =
+    if (desktopMode || needsDesktopUserAgent(url)) DESKTOP_USER_AGENT else defaultUserAgent ?: DESKTOP_USER_AGENT
+
 /**
  * Reports every <video> on the page (playing state, size, duration, sources) plus the page title/image.
  * Also hooks play events so a video is reported the moment it starts.
@@ -252,6 +270,8 @@ fun BrowserScreen(
     var menu by remember { mutableStateOf(false) }
     var shieldsSheet by remember { mutableStateOf(false) }
     var extensionsSheet by remember { mutableStateOf(false) }
+    var desktopMode by remember { mutableStateOf(false) }
+    var defaultUserAgent by remember { mutableStateOf<String?>(null) }
     var storeInstallBusy by remember { mutableStateOf(false) }
     var storeInstallMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -271,6 +291,16 @@ fun BrowserScreen(
         }
     }
 
+    /** Switches the WebView UA for [url]; returns true when it actually changed. */
+    fun applyUserAgent(view: WebView?, url: String): Boolean {
+        if (view == null) return false
+        val desired = userAgentFor(url, desktopMode, defaultUserAgent)
+        if (view.settings.userAgentString == desired) return false
+        view.settings.userAgentString = desired
+        vm.userAgent = desired
+        return true
+    }
+
     fun navigateTo(raw: String) {
         val t = raw.trim()
         if (t.isEmpty()) return
@@ -280,6 +310,7 @@ fun BrowserScreen(
         webView?.onResume()
         val target = Shields.upgradeToHttps(if (Urls.looksLikeUrl(t)) Urls.normalize(t) else Urls.googleSearch(t))
         pageHost.host = Urls.host(target)
+        applyUserAgent(webView, target)
         webView?.loadUrl(target)
     }
 
@@ -445,6 +476,18 @@ fun BrowserScreen(
                             onClick = { menu = false; extensionsSheet = true })
                         DropdownMenuItem(text = { Text("Chrome Web Store") }, leadingIcon = { Icon(QtIcons.Public, null) },
                             onClick = { menu = false; navigateTo("https://chromewebstore.google.com/") })
+                        DropdownMenuItem(
+                            text = { Text(if (desktopMode) "Desktop mode: On" else "Desktop mode: Off") },
+                            leadingIcon = { Icon(if (desktopMode) QtIcons.CheckBox else QtIcons.CheckBoxBlank, null) },
+                            onClick = {
+                                desktopMode = !desktopMode
+                                menu = false
+                                if (!home && ui.url.isNotBlank()) {
+                                    applyUserAgent(webView, ui.url)
+                                    webView?.reload()
+                                }
+                            },
+                        )
                         DropdownMenuItem(text = { Text("Accounts") }, leadingIcon = { Icon(QtIcons.Person, null) },
                             onClick = { menu = false; onOpenAccounts() })
                         DropdownMenuItem(text = { Text("Saved pages") }, leadingIcon = { Icon(QtIcons.Collections, null) },
@@ -538,6 +581,7 @@ fun BrowserScreen(
                                 }
                                 if (silent) WebViewCompat.addDocumentStartJavaScript(this, SILENT_JS, setOf("*"))
                             }
+                            if (defaultUserAgent == null) defaultUserAgent = settings.userAgentString
                             vm.userAgent = settings.userAgentString
                             addJavascriptInterface(object {
                                 @JavascriptInterface
@@ -580,9 +624,14 @@ fun BrowserScreen(
                                     val u = request.url.toString()
                                     if (u.startsWith("http")) {
                                         val upgraded = Shields.upgradeToHttps(u)
-                                        if (upgraded != u && request.isForMainFrame) {
-                                            view.loadUrl(upgraded)
-                                            return true
+                                        if (request.isForMainFrame) {
+                                            // Desktop-only sites (Chrome Web Store) must get the desktop UA on the
+                                            // very first request, so reload manually when the UA has to change.
+                                            val uaChanged = applyUserAgent(view, upgraded)
+                                            if (upgraded != u || uaChanged) {
+                                                view.loadUrl(upgraded)
+                                                return true
+                                            }
                                         }
                                         return false
                                     }
@@ -703,7 +752,11 @@ fun BrowserScreen(
                                 vm.downloadFile(url, mime, URLUtil.guessFileName(url, disposition, mime))
                             }
                             if (silent && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(this, true)
-                            if (!home) loadUrl(ui.url.ifBlank { fallbackUrl })
+                            if (!home) {
+                                val initial = ui.url.ifBlank { fallbackUrl }
+                                applyUserAgent(this, initial)
+                                loadUrl(initial)
+                            }
                             webView = this
                         }
                     },
