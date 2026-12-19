@@ -1,0 +1,69 @@
+{
+  "generatedAt": "2026-12-19T18:47:02.388Z",
+  "propertyId": "properties/563305504",
+  "activeUsers30m": 0,
+  "downloads30m": 0,
+  "installs30m": 0,
+  "crashlytics": {
+    "pending": false,
+    "intervalDays": 7,
+    "summaryDays": 90,
+    "summary": {
+      "totalUsers": 90,
+      "totalSessions": 1106,
+      "events": 9,
+      "impactedUsers": 4,
+      "impactedSessions": 8,
+      "crashFreeUsersPercent": 95.55556,
+      "crashFreeSessionsPercent": 99.27667
+    },
+    "issueCount": 2,
+    "openIssues": 2,
+    "fatalIssues": 2,
+    "nonFatalIssues": 0,
+    "anrIssues": 0,
+    "eventCount": 6,
+    "affectedUsers": 2,
+    "issues": [
+      {
+        "id": "ea43608101f3a0dd3c3bb1b5d9a15537",
+        "title": "com.vidgrab.app.feature.browser.BrowserScreenKt$BrowserScreen$11$1$3$1$1$1$3.shouldInterceptRequest",
+        "subtitle": "java.lang.Throwable - A WebView method was called on thread 'ThreadPoolForeg'. All WebView methods must be called on the same thread. (Expected Looper Looper (main, tid 2) {6e82ec2} called on null, FYI main Looper is Looper (main, tid 2) {6e82ec2})",
+        "errorType": "FATAL",
+        "state": "OPEN",
+        "events": 5,
+        "users": 1,
+        "sessions": 4,
+        "firstSeen": null,
+        "lastSeen": null,
+        "version": "1.2.0",
+        "firstVersion": "1.2.0",
+        "signals": [
+          "SIGNAL_FRESH"
+        ],
+        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B2499140044000172E5ACDBE6445EF4_2298909867082856329",
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/ea43608101f3a0dd3c3bb1b5d9a15537?&time=1797101223000:1797706023000"
+      },
+      {
+        "id": "861a9e552e0f0202468231e14efae79e",
+        "title": "okhttp3.internal.concurrent.TaskRunner.awaitTaskToRun",
+        "subtitle": "java.lang.OutOfMemoryError",
+        "errorType": "FATAL",
+        "state": "OPEN",
+        "events": 1,
+        "users": 1,
+        "sessions": 1,
+        "firstSeen": null,
+        "lastSeen": null,
+        "version": "1.1.0",
+        "firstVersion": "1.1.0",
+        "signals": [
+          "SIGNAL_FRESH"
+        ],
+        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B227171017600010857290B4BF5977A_2298303302893873833",
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1797101223000:1797706023000"
+      }
+    ]
+  },
+  "pending": false
+}
