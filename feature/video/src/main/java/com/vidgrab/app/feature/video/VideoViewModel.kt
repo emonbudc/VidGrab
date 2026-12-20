@@ -172,19 +172,17 @@ class VideoViewModel(
     }
 
     /**
-     * Warms the details cache for the first related videos (Wi-Fi only, enforced in the
-     * repository) once playback is under way, so tapping next starts almost instantly
-     * without competing with the first segments.
+     * Fetches the next videos' extraction right after the current one loads (Wi-Fi only,
+     * enforced in the repository), so autoplay/tap-next plays from the details cache with
+     * no extraction gap. Owner's call: immediately, not near the end of the video.
      */
-    private fun prefetchRelated(d: VideoDetails) {
-        val urls = d.related.filter { it.kind == ItemKind.VIDEO && !it.isLive }
+    private fun prefetchRelated(d: VideoDetails) = prefetchUrls(d.related)
+
+    private fun prefetchUrls(related: List<MediaItem>) {
+        val urls = related.filter { it.kind == ItemKind.VIDEO && !it.isLive }
             .take(3).map { it.url }
         if (urls.isEmpty()) return
-        viewModelScope.launch {
-            delay(6_000)
-            if (url == null) return@launch
-            media.prefetchDetails(urls)
-        }
+        viewModelScope.launch { media.prefetchDetails(urls) }
     }
 
     /** Replaces the anonymous related list once the signed-in account's recommendations arrive. */
@@ -203,7 +201,10 @@ class VideoViewModel(
             }
             if (related.isNullOrEmpty() || url != target) return@launch
             val data = (_details.value as? LoadState.Success)?.data ?: return@launch
-            _details.value = LoadState.Success(data.copy(related = related.distinctBy { i -> i.url }))
+            val distinct = related.distinctBy { i -> i.url }
+            _details.value = LoadState.Success(data.copy(related = distinct))
+            // The account list may name a different up-next; fetch its extraction now too.
+            prefetchUrls(distinct)
         }
     }
 
