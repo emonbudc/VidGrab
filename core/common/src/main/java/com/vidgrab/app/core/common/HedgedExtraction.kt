@@ -2,11 +2,16 @@ package com.vidgrab.app.core.common
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Which extraction path produced a playable result. */
 enum class ExtractionPath { PRIMARY, SECONDARY }
@@ -22,28 +27,43 @@ data class HedgedResult<T>(
  * Hedged parallel extraction: the fast path starts alone; the second path only
  * joins when the first has not produced a playable result within [hedgeDelayMs],
  * or when it fails / returns something unplayable. Whichever path first yields
- * a playable value wins and the other is cancelled, so a normal fast play costs
- * exactly one request and a slow or refused (HTTP 403) one gets a parallel
- * second chance instead of a serial wait.
+ * a playable value wins.
  *
- * [preferred] names the path to start first — the caller remembers the last
- * winner and passes it back, so a path that keeps winning keeps leading.
+ * CRITICAL (v1.3.5 regression): attempts run in a DETACHED supervisor scope and
+ * the winner returns immediately, without joining the loser. Both extractors
+ * do blocking, non-cancellable work (NewPipe network IO, yt-dlp process
+ * execution): cancelling them does not stop the thread. The previous
+ * coroutineScope version waited for the cancelled loser to actually finish
+ * before returning the winner, so with an 800ms hedge delay yt-dlp started on
+ * nearly every play and playback waited on it for tens of seconds — infinite
+ * loading with no error. The loser's late result is simply discarded.
+ *
+ * [timeoutMs] bounds the whole race: if neither path produces a result in
+ * time, this throws instead of loading forever.
  */
 suspend fun <T> hedgedRace(
     primary: suspend () -> T,
     secondary: suspend () -> T,
-    hedgeDelayMs: Long = 800,
+    hedgeDelayMs: Long = 4_000,
     preferred: ExtractionPath = ExtractionPath.PRIMARY,
+    timeoutMs: Long = 30_000,
     isPlayable: (T) -> Boolean,
-): HedgedResult<T> = coroutineScope {
+): HedgedResult<T> {
     val firstPath = preferred
     val secondPath =
         if (preferred == ExtractionPath.PRIMARY) ExtractionPath.SECONDARY else ExtractionPath.PRIMARY
     val firstCall = if (preferred == ExtractionPath.PRIMARY) primary else secondary
     val secondCall = if (preferred == ExtractionPath.PRIMARY) secondary else primary
 
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Caller cancellation (newer tap, leaving the page) stops the race too.
+    val parentJob = currentCoroutineContext().job
+    val parentHook = parentJob.invokeOnCompletion { cause ->
+        if (cause is CancellationException) scope.coroutineContext.job.cancel()
+    }
+
     val outcomes = Channel<Outcome<T>>(Channel.UNLIMITED)
-    fun CoroutineScope.start(path: ExtractionPath, call: suspend () -> T) = async {
+    fun start(path: ExtractionPath, call: suspend () -> T) = scope.async {
         val outcome = try {
             val value = call()
             if (isPlayable(value)) Outcome.Playable(path, value) else Outcome.Unplayable(path, value)
@@ -56,58 +76,67 @@ suspend fun <T> hedgedRace(
         outcome
     }
 
+    val lock = Any()
     val first = start(firstPath, firstCall)
     var second: kotlinx.coroutines.Deferred<Outcome<T>>? = null
     var hedged = false
     fun startSecond() {
-        if (second == null) {
-            hedged = true
-            second = start(secondPath, secondCall)
+        synchronized(lock) {
+            if (second == null) {
+                hedged = true
+                second = start(secondPath, secondCall)
+            }
         }
     }
-    // The hedge timer: second path joins only if the first is still working.
-    val timer = launch {
+    val timer = scope.launch {
         delay(hedgeDelayMs)
         if (!first.isCompleted) startSecond()
     }
 
     var firstFailure: Throwable? = null
     var unplayableFallback: HedgedResult<T>? = null
-    var remaining = 2
     try {
-        while (remaining > 0) {
-            when (val outcome = outcomes.receive()) {
-                is Outcome.Playable -> {
-                    timer.cancel()
-                    first.cancel()
-                    second?.cancel()
-                    return@coroutineScope HedgedResult(outcome.value, outcome.path, hedged)
-                }
-                is Outcome.Unplayable -> {
-                    // A result without a playable stream is not a win; keep it only
-                    // as a last resort and let the other path try.
-                    if (unplayableFallback == null) {
-                        unplayableFallback = HedgedResult(outcome.value, outcome.path, hedged)
+        val result = withTimeoutOrNull(timeoutMs) {
+            var remaining = 2
+            while (remaining > 0) {
+                when (val outcome = outcomes.receive()) {
+                    is Outcome.Playable -> return@withTimeoutOrNull HedgedResult(
+                        outcome.value, outcome.path, synchronized(lock) { hedged },
+                    )
+                    is Outcome.Unplayable -> {
+                        if (unplayableFallback == null) {
+                            unplayableFallback = HedgedResult(
+                                outcome.value, outcome.path, synchronized(lock) { hedged },
+                            )
+                        }
+                        if (outcome.path == firstPath) startSecond()
+                        remaining--
                     }
-                    if (outcome.path == firstPath) startSecond()
-                    remaining--
-                    if (second == null) break
+                    is Outcome.Failed -> {
+                        if (firstFailure == null) firstFailure = outcome.error
+                        if (outcome.path == firstPath) startSecond()
+                        remaining--
+                    }
                 }
-                is Outcome.Failed -> {
-                    if (firstFailure == null) firstFailure = outcome.error
-                    if (outcome.path == firstPath) startSecond()
-                    remaining--
-                    if (second == null) break
-                }
+                val secondNow = synchronized(lock) { second }
+                if (secondNow != null && first.isCompleted && secondNow.isCompleted) break
+                if (secondNow == null && first.isCompleted) break
             }
-            // Both paths reported without a playable result.
-            if (second != null && first.isCompleted && second!!.isCompleted) break
+            null
         }
+        currentCoroutineContext().ensureActive()
+        if (result != null) return result
+        unplayableFallback?.let { return it.copy(hedged = synchronized(lock) { hedged }) }
+        throw firstFailure
+            ?: IllegalStateException("Extraction timed out. Tap to retry.")
     } finally {
+        // Cancel, never join: blocking extractor work may ignore cancellation
+        // for a long time and must not hold playback hostage.
         timer.cancel()
+        first.cancel()
+        synchronized(lock) { second }?.cancel()
+        parentHook.dispose()
     }
-    unplayableFallback?.let { return@coroutineScope it.copy(hedged = hedged) }
-    throw firstFailure ?: IllegalStateException("Extraction produced no playable stream")
 }
 
 private sealed interface Outcome<T> {

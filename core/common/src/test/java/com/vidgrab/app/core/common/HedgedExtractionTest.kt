@@ -105,6 +105,46 @@ class HedgedExtractionTest {
     }
 
     @Test
+    fun `winner returns immediately even when loser ignores cancellation`() = runBlocking {
+        // v1.3.5 regression: extractors block on IO/process work that ignores
+        // cancellation. The race must not join the loser before returning.
+        val startedAt = System.currentTimeMillis()
+        val result = hedgedRace(
+            primary = {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    Thread.sleep(10_000); "primary"
+                }
+            },
+            secondary = { delay(50); "secondary" },
+            hedgeDelayMs = 100,
+            isPlayable = { true },
+        )
+        assertEquals("secondary", result.value)
+        assertTrue(
+            "winner waited on non-cancellable loser",
+            System.currentTimeMillis() - startedAt < 3_000,
+        )
+    }
+
+    @Test
+    fun `race times out instead of loading forever`() = runBlocking {
+        val startedAt = System.currentTimeMillis()
+        try {
+            hedgedRace(
+                primary = { delay(60_000); "primary" },
+                secondary = { delay(60_000); "secondary" },
+                hedgeDelayMs = 100,
+                timeoutMs = 500,
+                isPlayable = { true },
+            )
+            fail("expected timeout failure")
+        } catch (error: IllegalStateException) {
+            assertTrue(error.message!!.contains("timed out"))
+            assertTrue(System.currentTimeMillis() - startedAt < 3_000)
+        }
+    }
+
+    @Test
     fun `loading stages hide short stalls`() {
         // First load: thumbnail only for 600ms.
         assertEquals(BufferStage.NONE, LoadingStages.stage(0, firstLoad = true))

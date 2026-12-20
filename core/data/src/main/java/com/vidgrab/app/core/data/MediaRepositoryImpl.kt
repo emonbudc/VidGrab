@@ -68,28 +68,15 @@ internal class MediaRepositoryImpl(
         detailsCache.remove(cacheKeyFor(url))
     }
 
-    // The extraction path that won last time leads next time (owner-approved
-    // hedged parallel): a path that keeps producing playable links first
-    // should not keep waiting behind the one that keeps failing.
-    @Volatile
-    private var preferredPath: com.vidgrab.app.core.common.ExtractionPath? = null
-
-    private fun preferredPath(): com.vidgrab.app.core.common.ExtractionPath {
-        preferredPath?.let { return it }
-        val saved = context?.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
-            ?.getString(KEY_PREFERRED_PATH, null)
-        val path = if (saved == com.vidgrab.app.core.common.ExtractionPath.SECONDARY.name) {
-            com.vidgrab.app.core.common.ExtractionPath.SECONDARY
-        } else {
-            com.vidgrab.app.core.common.ExtractionPath.PRIMARY
-        }
-        preferredPath = path
-        return path
-    }
+    // The fast path always leads (v1.3.4 behaviour). v1.3.5 remembered a
+    // yt-dlp win and let it lead next time, making every later play wait on
+    // the slow extractor first — part of the infinite-loading regression.
+    // yt-dlp now only joins on genuine delay (4s) or failure/403.
+    private fun preferredPath(): com.vidgrab.app.core.common.ExtractionPath =
+        com.vidgrab.app.core.common.ExtractionPath.PRIMARY
 
     private fun rememberWinner(path: com.vidgrab.app.core.common.ExtractionPath) {
-        if (preferredPath == path) return
-        preferredPath = path
+        // Kept for metrics continuity; deliberately does not change who leads.
         context?.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
             ?.edit()?.putString(KEY_PREFERRED_PATH, path.name)?.apply()
     }
@@ -379,7 +366,7 @@ internal class MediaRepositoryImpl(
         const val CACHE_MS = 30 * 60 * 1000L
         const val SHORTS_PAGE_MIN = 10
         const val RELATED_PAGE_MIN = 10
-        const val HEDGE_DELAY_MS = 800L
+        const val HEDGE_DELAY_MS = 4_000L
         const val PREFS = "vidgrab_extraction"
         const val KEY_PREFERRED_PATH = "preferred_path"
         val SHORTS_QUERIES = listOf("#shorts", "funny shorts", "viral shorts", "bangla shorts")
