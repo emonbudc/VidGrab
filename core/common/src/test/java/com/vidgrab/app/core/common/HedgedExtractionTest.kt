@@ -46,7 +46,9 @@ class HedgedExtractionTest {
         assertEquals("secondary", result.value)
         assertEquals(ExtractionPath.SECONDARY, result.winner)
         assertTrue(result.hedged)
-        delay(50)
+        // The loser runs detached now; cancellation lands asynchronously.
+        val deadline = System.currentTimeMillis() + 2_000
+        while (!primaryCancelled.get() && System.currentTimeMillis() < deadline) delay(25)
         assertTrue(primaryCancelled.get())
     }
 
