@@ -118,9 +118,9 @@ suspend fun <T> hedgedRace(
                         remaining--
                     }
                 }
-                val secondNow = synchronized(lock) { second }
-                if (secondNow != null && first.isCompleted && secondNow.isCompleted) break
-                if (secondNow == null && first.isCompleted) break
+                // Only received outcomes end the race. Checking isCompleted
+                // here raced: the second path could finish (outcome queued
+                // but unread) and the loop broke, throwing the first failure.
             }
             null
         }
