@@ -21,7 +21,9 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -107,6 +110,82 @@ class MediaEngine private constructor(
             .getLong(KEY_LAST_BPS, 0L)
     }
 
+    /** How much media is buffered ahead of the playhead (ms); gates stream-head prefetch. */
+    fun bufferedAheadMs(): Long {
+        val p = player ?: return 0
+        return (p.bufferedPosition - p.currentPosition).coerceAtLeast(0)
+    }
+
+    /**
+     * Pulls the first [videoBytes] (and [audioBytes] of the separate audio stream) of a
+     * likely-next video into the playback disk cache, so autoplay/tap-next/swipe starts
+     * from disk instead of waiting for the first segment. Uses the same stable cache key
+     * as playback, so the bytes are a hit even though the signed URL will differ.
+     * Returns bytes actually downloaded (0 when already cached or cache unavailable).
+     * Cancellable: cancelling the calling coroutine cancels the download.
+     */
+    suspend fun prefetchHead(
+        uri: String,
+        audioUri: String?,
+        headers: Map<String, String>,
+        videoBytes: Long,
+        audioBytes: Long,
+    ): Long {
+        val cache = cache() ?: return 0
+        var total = 0L
+        total += cacheHead(cache, uri, headers, videoBytes)
+        if (!audioUri.isNullOrBlank() && audioBytes > 0) {
+            total += cacheHead(cache, audioUri, headers, audioBytes)
+        }
+        return total
+    }
+
+    private suspend fun cacheHead(
+        cache: SimpleCache,
+        uri: String,
+        headers: Map<String, String>,
+        bytes: Long,
+    ): Long {
+        if (bytes <= 0 || !(uri.startsWith("http://", true) || uri.startsWith("https://", true))) return 0
+        val key = PlaybackTuning.cacheKey(uri) ?: uri
+        val already = runCatching { cache.getCachedBytes(key, 0, bytes) }.getOrDefault(0)
+        if (already >= bytes * 9 / 10) return 0
+        val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: USER_AGENT
+        val upstream = if (headers.isEmpty()) baseDataSourceFactory else resolvingFactory(headers, userAgent)
+        val dataSource = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .createDataSource()
+        val spec = DataSpec.Builder()
+            .setUri(Uri.parse(uri))
+            .setKey(key)
+            .setLength(bytes)
+            .build()
+        var downloaded = 0L
+        val writer = CacheWriter(dataSource, spec, null) { _, bytesCached, _ ->
+            downloaded = bytesCached
+        }
+        return try {
+            withContext(Dispatchers.IO) {
+                val job = launch { runCatching { writer.cache() } }
+                try {
+                    job.join()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    writer.cancel()
+                    withContext(kotlinx.coroutines.NonCancellable) { job.join() }
+                    throw cancelled
+                }
+            }
+            (downloaded - already).coerceAtLeast(0)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Log.w(TAG, "Stream head prefetch failed", error)
+            (downloaded - already).coerceAtLeast(0)
+        }
+    }
+
     // Per-session metrics (numbers only, no URL/title): folded into one summary on load/stop/end.
     private var sessionLoadAtMs = 0L
     private var sessionFirstFrameMs = -1L
@@ -129,6 +208,7 @@ class MediaEngine private constructor(
         }
         val extractionMs = PlaybackCounters.consumeExtractionMs()
         val thumbErrors = PlaybackCounters.consumeThumbnailErrors()
+        val prefetch = PlaybackCounters.consumePrefetchSummary()
         val summary = mapOf<String, Any?>(
             "ttff_bucket" to PlaybackTuning.bucketMs(sessionFirstFrameMs),
             "extraction_bucket" to PlaybackTuning.bucketMs(extractionMs),
@@ -138,6 +218,10 @@ class MediaEngine private constructor(
             "cache_hit" to (sessionCacheBytes > 0),
             "height" to sessionHeight,
             "thumb_errors" to thumbErrors,
+            "switch_gap_bucket" to PlaybackTuning.bucketMs(PlaybackCounters.consumeSwitchGapMs()),
+            "prefetch_details_hits" to prefetch.detailsHits,
+            "prefetch_head_hits" to prefetch.headHits,
+            "prefetch_waste_kb" to (prefetch.wasteBytes / 1024).coerceAtMost(100_000),
         )
         Log.i(TAG, "playback_session $summary")
         runCatching { onSessionMetrics?.invoke(summary) }
@@ -266,6 +350,7 @@ class MediaEngine private constructor(
             if (sessionLoadAtMs > 0 && sessionFirstFrameMs < 0) {
                 sessionFirstFrameMs = SystemClock.elapsedRealtime() - sessionLoadAtMs
             }
+            PlaybackCounters.recordFirstFrameAfterSwitch()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {

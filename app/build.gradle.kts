@@ -133,6 +133,7 @@ dependencies {
     implementation(projects.feature.settings)
     implementation(projects.feature.tools)
     implementation(projects.feature.gallery)
+    implementation(projects.feature.shorts)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

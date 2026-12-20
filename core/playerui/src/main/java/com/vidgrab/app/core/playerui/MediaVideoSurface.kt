@@ -20,7 +20,11 @@ import com.vidgrab.app.core.media.PlayerController
  * the app draws the video at a time while playback itself keeps running.
  */
 @Composable
-fun MediaVideoSurface(controller: PlayerController, modifier: Modifier = Modifier) {
+fun MediaVideoSurface(
+    controller: PlayerController,
+    modifier: Modifier = Modifier,
+    resizeMode: Int = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var started by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     var view by remember { mutableStateOf<PlayerView?>(null) }
@@ -47,6 +51,7 @@ fun MediaVideoSurface(controller: PlayerController, modifier: Modifier = Modifie
         factory = { context ->
             PlayerView(context).also { playerView ->
                 playerView.useController = false
+                playerView.resizeMode = resizeMode
                 playerView.setBackgroundColor(Color.BLACK)
                 view = playerView
                 if (started) controller.attachVideo(playerView)

@@ -25,6 +25,7 @@ import com.vidgrab.app.core.designsystem.QtCard
 import com.vidgrab.app.core.designsystem.QtTopBar
 import com.vidgrab.app.core.designsystem.icon.QtIcons
 import com.vidgrab.app.core.model.AppSettings
+import com.vidgrab.app.core.model.PrefetchMode
 import com.vidgrab.app.core.model.VideoEndMode
 import com.vidgrab.app.core.ui.ConfirmDialog
 import org.koin.compose.viewmodel.koinViewModel
@@ -77,6 +78,10 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
                 RowDivider()
                 NavRow(QtIcons.Repeat, "When a video ends", s.videoEndMode.label) {
                     choice = Choice("When a video ends", VideoEndMode.entries, { it.label }, s.videoEndMode) { v -> set { it.copy(videoEndMode = v) } }
+                }
+                RowDivider()
+                NavRow(QtIcons.Bolt, "Prefetch next videos", s.prefetchMode.label) {
+                    choice = Choice("Prefetch next videos", PrefetchMode.entries, { it.label }, s.prefetchMode) { v -> set { it.copy(prefetchMode = v) } }
                 }
                 RowDivider()
                 SwitchRow("Keep screen on", "While a video is playing", s.keepScreenOn, QtIcons.LightMode) { v -> set { it.copy(keepScreenOn = v) } }

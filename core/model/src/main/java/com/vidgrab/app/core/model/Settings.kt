@@ -17,6 +17,11 @@ enum class PreferredQuality(val label: String) {
     BEST("Best available"), P1080("1080p"), P720("720p"), P480("480p"), AUDIO("Audio only")
 }
 
+/** When the next videos may be prefetched (details + stream head) so switching has no gap. */
+enum class PrefetchMode(val label: String) {
+    WIFI_ONLY("Wi-Fi only"), ALL_NETWORKS("All networks"), OFF("Off")
+}
+
 /** Container the format sheet prefers when the site offers more than one. */
 enum class PreferredFormat(val label: String) {
     MP4("MP4"), WEBM("WebM"), M4A("M4A audio"), ANY("Any")
@@ -75,6 +80,8 @@ data class AppSettings(
     val autoPip: Boolean = true,
     /** Online videos: play the next suggested video when one ends (the player's autoplay switch). */
     val autoplayNext: Boolean = true,
+    /** Prefetch the next videos so autoplay/tap-next/swipe starts with no gap. */
+    val prefetchMode: PrefetchMode = PrefetchMode.WIFI_ONLY,
     /** Preferred caption language tag; blank follows the device language. */
     val subtitleLanguage: String = "",
     /** Save the preferred caption track beside downloaded videos. */

@@ -22,7 +22,13 @@ internal class MediaRepositoryImpl(
     private val context: android.content.Context? = null,
 ) : MediaRepository {
     // Stream URLs expire after a few hours; keep details briefly so back/forward navigation is instant.
-    private val detailsCache = LruCache<String, Pair<Long, VideoDetails>>(30)
+    private val detailsCache = LruCache<String, Pair<Long, VideoDetails>>(50)
+
+    // Prefetch accounting (canonical video key -> warmed-at / head bytes): a details()
+    // call for a warmed video is a hit; entries nobody played within the cache lifetime
+    // are waste. Numbers only, folded into playback metrics via PlaybackCounters.
+    private val prefetchedDetailsAt = mutableMapOf<String, Long>()
+    private val prefetchedHeadBytes = mutableMapOf<String, Pair<Long, Long>>()
 
     override suspend fun suggestions(query: String) = extractor.suggestions(query)
     // YouTube sometimes lists the same video twice in one page; the lists key items by URL, so duplicates go here.
@@ -58,7 +64,23 @@ internal class MediaRepositoryImpl(
     override suspend fun details(url: String, forceRefresh: Boolean): VideoDetails {
         val now = System.currentTimeMillis()
         val cacheKey = "${com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)}#${BrowserSession.sessionKey(url)}"
-        if (!forceRefresh) detailsCache.get(cacheKey)?.let { (at, d) -> if (now - at < CACHE_MS) return d }
+        sweepPrefetchWaste(now)
+        if (!forceRefresh) detailsCache.get(cacheKey)?.let { (at, d) ->
+            if (now - at < CACHE_MS) {
+                val key = com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)
+                synchronized(prefetchedDetailsAt) {
+                    if (prefetchedDetailsAt.remove(key) != null) {
+                        com.vidgrab.app.core.common.PlaybackCounters.recordPrefetchDetailsHit()
+                    }
+                }
+                synchronized(prefetchedHeadBytes) {
+                    if (prefetchedHeadBytes.remove(key) != null) {
+                        com.vidgrab.app.core.common.PlaybackCounters.recordPrefetchHeadHit()
+                    }
+                }
+                return d
+            }
+        }
         val details = try {
             val extracted = extractor.details(url)
             if (universal != null && BrowserSession.isYouTubeHost(url) && !extracted.hasPlayableStream()) {
@@ -78,24 +100,121 @@ internal class MediaRepositoryImpl(
             .also { detailsCache.put(cacheKey, now to it) }
     }
 
-    override suspend fun prefetchDetails(urls: List<String>) {
-        if (!isOnWifi()) return
-        for (u in urls.take(3)) {
+    override suspend fun prefetchDetails(
+        urls: List<String>,
+        mode: com.vidgrab.app.core.model.PrefetchMode,
+    ): List<String> {
+        if (mode == com.vidgrab.app.core.model.PrefetchMode.OFF) return emptyList()
+        if (mode == com.vidgrab.app.core.model.PrefetchMode.WIFI_ONLY && !isOnWifi()) return emptyList()
+        val warmed = mutableListOf<String>()
+        for (u in urls) {
             try {
                 details(u)
+                synchronized(prefetchedDetailsAt) {
+                    prefetchedDetailsAt[com.vidgrab.app.core.common.Urls.canonicalVideoKey(u)] =
+                        System.currentTimeMillis()
+                }
+                warmed += u
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 // Prefetch is best-effort; a failure here must never surface.
             }
         }
+        return warmed
     }
 
-    private fun isOnWifi(): Boolean {
+    override fun recordHeadPrefetch(url: String, bytes: Long) {
+        if (bytes <= 0) return
+        synchronized(prefetchedHeadBytes) {
+            prefetchedHeadBytes[com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)] =
+                System.currentTimeMillis() to bytes
+        }
+    }
+
+    /** Prefetched work nobody played within the details-cache lifetime counts as waste. */
+    private fun sweepPrefetchWaste(now: Long) {
+        synchronized(prefetchedDetailsAt) {
+            prefetchedDetailsAt.entries.removeAll { now - it.value > CACHE_MS }
+        }
+        synchronized(prefetchedHeadBytes) {
+            val expired = prefetchedHeadBytes.entries.filter { now - it.value.first > CACHE_MS }
+            expired.forEach { (key, v) ->
+                prefetchedHeadBytes.remove(key)
+                com.vidgrab.app.core.common.PlaybackCounters.recordPrefetchWaste(v.second)
+            }
+        }
+    }
+
+    override fun isOnWifi(): Boolean {
         val cm = context?.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private class ShortsCursor(
+        var accountPage: Any? = null,
+        var accountDone: Boolean = false,
+        var queryIndex: Int = 0,
+        var searchPage: Any? = null,
+        val seen: MutableSet<String> = mutableSetOf(),
+    )
+
+    /**
+     * Shorts for the swipe feed. Signed in, the account home feed already carries Shorts
+     * shelves; signed out, rotating "#shorts" searches filtered to short-form items fill
+     * the feed. Each call gathers at least a screenful when the source allows.
+     */
+    override suspend fun shorts(page: Any?): Page<MediaItem> {
+        val cursor = page as? ShortsCursor ?: ShortsCursor()
+        val out = mutableListOf<MediaItem>()
+        fun take(items: List<MediaItem>) {
+            items.filter { it.kind == ItemKind.VIDEO && !it.isLive && (it.isShort || it.durationSec in 1..60) }
+                .forEach { item ->
+                    val key = com.vidgrab.app.core.common.Urls.canonicalVideoKey(item.url)
+                    if (cursor.seen.add(key)) out += if (item.isShort) item else item.copy(isShort = true)
+                }
+        }
+        var attempts = 0
+        while (out.size < SHORTS_PAGE_MIN && attempts < 4) {
+            attempts++
+            val feed = accountFeed
+            if (!cursor.accountDone && feed != null && feed.isAvailable) {
+                val accountPage = try {
+                    feed.home(cursor.accountPage)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
+                if (accountPage == null) {
+                    cursor.accountDone = true
+                } else {
+                    take(accountPage.items)
+                    cursor.accountPage = accountPage.nextPage
+                    if (accountPage.nextPage == null) cursor.accountDone = true
+                    continue
+                }
+            }
+            if (cursor.queryIndex >= SHORTS_QUERIES.size && cursor.searchPage == null) break
+            val query = SHORTS_QUERIES[cursor.queryIndex % SHORTS_QUERIES.size]
+            val result = try {
+                search(query, SearchFilter.VIDEOS, cursor.searchPage)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } ?: break
+            take(result.items)
+            cursor.searchPage = result.nextPage
+            if (result.nextPage == null) {
+                cursor.queryIndex++
+                if (cursor.queryIndex >= SHORTS_QUERIES.size) break
+            }
+        }
+        val more = !cursor.accountDone || cursor.queryIndex < SHORTS_QUERIES.size
+        return Page(out, if (more) cursor else null)
     }
 
     override suspend fun related(url: String): List<MediaItem>? {
@@ -146,5 +265,7 @@ internal class MediaRepositoryImpl(
 
     private companion object {
         const val CACHE_MS = 30 * 60 * 1000L
+        const val SHORTS_PAGE_MIN = 10
+        val SHORTS_QUERIES = listOf("#shorts", "funny shorts", "viral shorts", "bangla shorts")
     }
 }

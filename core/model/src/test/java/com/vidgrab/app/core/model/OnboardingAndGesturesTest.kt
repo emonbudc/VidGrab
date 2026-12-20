@@ -1,5 +1,6 @@
 package com.vidgrab.app.core.model
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,11 @@ class OnboardingAndGesturesTest {
     @Test
     fun defaultSettingsDoNotTriggerIntroBeforeLoad() {
         assertTrue(AppSettings().onboardingSeen)
+    }
+
+    @Test
+    fun prefetchDefaultsToWifiOnly() {
+        assertEquals(PrefetchMode.WIFI_ONLY, AppSettings().prefetchMode)
     }
 
     @Test

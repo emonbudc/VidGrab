@@ -207,7 +207,17 @@ fun VideoPlayerBox(
             com.vidgrab.app.core.ui.FallbackImage(poster, Modifier.fillMaxSize(), androidx.compose.ui.layout.ContentScale.Fit)
         }
         if (!LocalPipMode.current) Box(Modifier.fillMaxSize().playerGestures(gestures))
-        if ((state.isBuffering || (poster != null && state.videoWidth == 0 && state.error == null && !state.isPlaying)) && !(controlsVisible && overlayControls)) PlayerSpinner()
+        val showSpinner = state.isBuffering || (poster != null && state.videoWidth == 0 && state.error == null && !state.isPlaying)
+        var spinnerVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.runtime.LaunchedEffect(showSpinner) {
+            if (showSpinner) {
+                kotlinx.coroutines.delay(400)
+                spinnerVisible = true
+            } else {
+                spinnerVisible = false
+            }
+        }
+        if (spinnerVisible && showSpinner && !(controlsVisible && overlayControls)) PlayerSpinner()
         state.error?.let { err ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                 Text("An error occurred. Tap to retry.", color = Color.White, style = MaterialTheme.typography.bodyMedium)

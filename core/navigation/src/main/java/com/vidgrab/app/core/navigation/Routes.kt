@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 
 // Bottom-bar destinations
 @Serializable data object HomeRoute
+@Serializable data object ShortsRoute
 @Serializable data object LibraryRoute
 @Serializable data object SettingsRoute
 

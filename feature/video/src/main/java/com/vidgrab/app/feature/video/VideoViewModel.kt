@@ -68,6 +68,9 @@ class VideoViewModel(
     /** The in-flight details load; a newer tap cancels the older one so it can never play over it. */
     private var loadJob: Job? = null
     private var relatedJob: Job? = null
+    private var prefetchJob: Job? = null
+    /** URLs already prefetched from this page, so the account list doesn't redo the same up-next. */
+    private val prefetchedUrls = mutableSetOf<String>()
     /** Whether this video is in Watch later. One flow for the screen's lifetime, following the loaded URL. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val savedFlow: StateFlow<Boolean> = pageUrl.flatMapLatest { u -> if (u == null) flowOf(false) else savedVideos.isSaved(u) }
@@ -137,6 +140,10 @@ class VideoViewModel(
                 com.vidgrab.app.core.common.Urls.youtubeVideoId(currentId) ==
                 com.vidgrab.app.core.common.Urls.youtubeVideoId(url)
             if (currentId != null && !sameVideo) player.pause()
+            // A switch starts now (tap/autoplay/next); first frame of the new video ends the gap.
+            com.vidgrab.app.core.common.PlaybackCounters.markSwitchStart()
+            prefetchJob?.cancel()
+            prefetchedUrls.clear()
         }
         this.url = url
         reload(force, resumeAt = null)
@@ -172,17 +179,70 @@ class VideoViewModel(
     }
 
     /**
-     * Fetches the next videos' extraction right after the current one loads (Wi-Fi only,
-     * enforced in the repository), so autoplay/tap-next plays from the details cache with
-     * no extraction gap. Owner's call: immediately, not near the end of the video.
+     * Prefetch, in priority order: the up-next video's extraction right after the current
+     * one loads (owner's call: immediately, not near the end), then — once the current
+     * buffer is healthy, so prefetch never steals its network — the head of the up-next
+     * stream into the disk cache, then the next two related extractions. Leaving the page
+     * or opening another video cancels the whole chain.
      */
-    private fun prefetchRelated(d: VideoDetails) = prefetchUrls(d.related)
+    private fun prefetchRelated(d: VideoDetails) = prefetchUrls(d.related, d.item.url)
 
-    private fun prefetchUrls(related: List<MediaItem>) {
-        val urls = related.filter { it.kind == ItemKind.VIDEO && !it.isLive }
-            .take(3).map { it.url }
-        if (urls.isEmpty()) return
-        viewModelScope.launch { media.prefetchDetails(urls) }
+    private fun prefetchUrls(related: List<MediaItem>, currentUrl: String? = null) {
+        val mode = player.prefs.prefetchMode
+        if (mode == com.vidgrab.app.core.model.PrefetchMode.OFF) return
+        val candidates = related.filter { it.kind == ItemKind.VIDEO && !it.isLive }
+            .map { it.url }
+            .filter { prefetchedUrls.add(it) }
+        if (candidates.isEmpty()) return
+        val upNext = candidates.first()
+        val rest = candidates.drop(1).take(2)
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            try {
+            media.prefetchDetails(listOf(upNext), mode)
+            // Stream head only on Wi-Fi (even in all-networks mode details may use mobile,
+            // head bytes may not), and only while this page's video is still the current one.
+            if (media.isOnWifi() && waitForHealthyBuffer(currentUrl)) {
+                prefetchStreamHead(upNext)
+            }
+            if (rest.isNotEmpty()) media.prefetchDetails(rest, mode)
+            } catch (cancelled: CancellationException) {
+                // A newer list superseded this chain; let its items be scheduled again.
+                prefetchedUrls.removeAll(rest.toSet())
+                throw cancelled
+            }
+        }
+    }
+
+    /** Waits until playback has a healthy buffer ahead; false when the page moved on. */
+    private suspend fun waitForHealthyBuffer(currentUrl: String?): Boolean {
+        var waited = 0L
+        while (waited < 45_000) {
+            val state = player.state.value
+            if (currentUrl != null && state.current?.id != "web:" + currentUrl) return false
+            if (state.error != null) return false
+            if (state.ended) return false
+            val ahead = player.bufferedAheadMs()
+            val remaining = if (state.durationMs > 0) state.durationMs - state.positionMs else Long.MAX_VALUE
+            if (!state.isBuffering && (ahead >= 10_000 || ahead >= remaining - 1_000)) return true
+            delay(500)
+            waited += 500
+        }
+        return false
+    }
+
+    /** Downloads the head of the up-next Auto stream into the playback cache. */
+    private suspend fun prefetchStreamHead(url: String) {
+        val details = runCatching { media.details(url) }.getOrNull() ?: return
+        val cap = PlaybackTuning.startCapForBandwidth(player.estimatedBitrateBps())
+        val option = PlaybackTuning.chooseAutoOption(
+            details.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
+        )
+        val uri = option?.url ?: details.playbackUrl ?: return
+        val bytes = runCatching {
+            player.prefetchHead(uri, option?.audioUrl, details.headers, HEAD_VIDEO_BYTES, HEAD_AUDIO_BYTES)
+        }.getOrDefault(0)
+        media.recordHeadPrefetch(url, bytes)
     }
 
     /** Replaces the anonymous related list once the signed-in account's recommendations arrive. */
@@ -204,7 +264,7 @@ class VideoViewModel(
             val distinct = related.distinctBy { i -> i.url }
             _details.value = LoadState.Success(data.copy(related = distinct))
             // The account list may name a different up-next; fetch its extraction now too.
-            prefetchUrls(distinct)
+            prefetchUrls(distinct, data.item.url)
         }
     }
 
@@ -389,8 +449,15 @@ class VideoViewModel(
     }
 
     override fun onCleared() {
-        // Leaving the page keeps the video in the mini player, like the downloaded player.
+        // Leaving the page keeps the video in the mini player, like the downloaded player;
+        // prefetch for a page nobody is on stops instead of eating network in the background.
+        prefetchJob?.cancel()
         super.onCleared()
+    }
+
+    private companion object {
+        const val HEAD_VIDEO_BYTES = 1_500_000L
+        const val HEAD_AUDIO_BYTES = 256_000L
     }
 }
 

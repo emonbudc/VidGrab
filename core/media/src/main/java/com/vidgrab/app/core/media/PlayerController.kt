@@ -44,6 +44,10 @@ data class PlayItem(
     val subtitles: List<SubtitleTrack> = emptyList(),
     /** Request headers the source needs for its stream URLs (cookies, referer, user agent). */
     val headers: Map<String, String> = emptyMap(),
+    /** Shorts: replay from the start at the end instead of stopping/advancing. */
+    val loop: Boolean = false,
+    /** Shorts start from the beginning every time; no resume position. */
+    val resume: Boolean = true,
 ) {
     val resumeKey: String get() = historyKey ?: id
 }
@@ -83,6 +87,18 @@ class PlayerController(
 
     /** Measured link speed (bits/sec, 0 = unknown) for choosing a starting quality. */
     fun estimatedBitrateBps(): Long = engine.estimatedBitrateBps()
+
+    /** Buffered media ahead of the playhead (ms); prefetch waits for a healthy buffer. */
+    fun bufferedAheadMs(): Long = engine.bufferedAheadMs()
+
+    /** Warms the disk cache with the head of a likely-next stream. See MediaEngine.prefetchHead. */
+    suspend fun prefetchHead(
+        uri: String,
+        audioUri: String?,
+        headers: Map<String, String>,
+        videoBytes: Long,
+        audioBytes: Long,
+    ): Long = engine.prefetchHead(uri, audioUri, headers, videoBytes, audioBytes)
 
     init {
         if (analytics != null) {
@@ -325,6 +341,11 @@ class PlayerController(
     }
 
     private fun onEnded() {
+        if (queue.getOrNull(index)?.loop == true) {
+            engine.seekTo(0)
+            engine.play()
+            return
+        }
         if (pauseAtEndOfItems) {
             _state.update { it.copy(ended = true, isPlaying = false) }
             saveCurrentPosition(finished = true)
@@ -432,7 +453,7 @@ class PlayerController(
     /** Where [item] starts: its own start position, else where it was left last time (Settings → Player → Resume). */
     private fun startPosition(item: PlayItem): Long = when {
         item.startPositionMs > 0 -> item.startPositionMs
-        prefs.playHistory && prefs.resumePlayback -> positions[item.resumeKey]?.takeIf { it > RESUME_MIN_MS } ?: 0
+        item.resume && prefs.playHistory && prefs.resumePlayback -> positions[item.resumeKey]?.takeIf { it > RESUME_MIN_MS } ?: 0
         else -> 0
     }
 

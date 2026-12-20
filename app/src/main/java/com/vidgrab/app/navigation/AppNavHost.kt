@@ -80,6 +80,7 @@ import com.vidgrab.app.feature.search.SearchResultsScreen
 import com.vidgrab.app.feature.search.SearchScreen
 import com.vidgrab.app.feature.video.ListPageScreen
 import com.vidgrab.app.feature.video.SavedVideosScreen
+import com.vidgrab.app.feature.shorts.ShortsScreen
 import com.vidgrab.app.feature.video.VideoScreen
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -87,6 +88,7 @@ import org.koin.compose.koinInject
 
 private val tabs = listOf(
     NavTab(HomeRoute, "Home", QtIcons.Home, QtIcons.HomeFilled),
+    NavTab(ShortsRoute, "Shorts", QtIcons.Bolt, QtIcons.Bolt),
     NavTab(LibraryRoute, "Downloads", QtIcons.Download, QtIcons.DownloadDone),
     NavTab(BrowserTabRoute, "Browser", QtIcons.Public, QtIcons.Explore),
     NavTab(SettingsRoute, "Settings", QtIcons.Settings, QtIcons.SettingsFilled),
@@ -95,11 +97,12 @@ private val tabs = listOf(
 private fun tabIndexFor(dest: androidx.navigation.NavDestination?): Int = when {
     dest == null -> -1
     dest.hierarchy.any { it.hasRoute(HomeRoute::class) } -> 0
+    dest.hierarchy.any { it.hasRoute(ShortsRoute::class) } -> 1
     dest.hierarchy.any {
         it.hasRoute(LibraryRoute::class) || it.hasRoute(DownloadingRoute::class)
-    } -> 1
-    dest.hierarchy.any { it.hasRoute(BrowserTabRoute::class) } -> 2
-    dest.hierarchy.any { it.hasRoute(SettingsRoute::class) } -> 3
+    } -> 2
+    dest.hierarchy.any { it.hasRoute(BrowserTabRoute::class) } -> 3
+    dest.hierarchy.any { it.hasRoute(SettingsRoute::class) } -> 4
     else -> -1
 }
 
@@ -120,7 +123,7 @@ fun AppNavHost(nav: NavHostController) {
     // The floating window is showing the video instead.
     val floating by com.vidgrab.app.core.playerui.PipState.floating.collectAsStateWithLifecycle()
     val showMini = !galleryVideo && !floating && dest?.let { d ->
-        !d.hasRoute(PlayerRoute::class) && !d.hasRoute(VideoRoute::class) && !d.hasRoute(OnboardingRoute::class)
+        !d.hasRoute(PlayerRoute::class) && !d.hasRoute(VideoRoute::class) && !d.hasRoute(ShortsRoute::class) && !d.hasRoute(OnboardingRoute::class)
     } ?: false
     // A tab screen can swap the floating bar for its own (the gallery's selection actions).
     val barHidden = remember { mutableStateOf(false) }
@@ -213,6 +216,12 @@ fun AppNavHost(nav: NavHostController) {
                         openVault = { nav.navigate(VaultRoute) },
                     ),
                 )
+            }
+            composable<ShortsRoute>(
+                enterTransition = QtTransitions.tabEnter, exitTransition = QtTransitions.tabExit,
+                popEnterTransition = QtTransitions.tabEnter, popExitTransition = QtTransitions.tabExit,
+            ) {
+                ShortsScreen()
             }
             composable<LibraryRoute>(
                 enterTransition = QtTransitions.tabEnter, exitTransition = QtTransitions.tabExit,
@@ -366,8 +375,9 @@ fun AppNavHost(nav: NavHostController) {
                     onSelect = { i ->
                         val atRoot = when (i) {
                             0 -> dest?.hasRoute(HomeRoute::class) == true
-                            1 -> dest?.hasRoute(LibraryRoute::class) == true
-                            2 -> dest?.hasRoute(BrowserTabRoute::class) == true
+                            1 -> dest?.hasRoute(ShortsRoute::class) == true
+                            2 -> dest?.hasRoute(LibraryRoute::class) == true
+                            3 -> dest?.hasRoute(BrowserTabRoute::class) == true
                             else -> dest?.hasRoute(SettingsRoute::class) == true
                         }
                         if (!atRoot) nav.navigate(tabs[i].route) {
@@ -376,7 +386,7 @@ fun AppNavHost(nav: NavHostController) {
                             restoreState = true
                         }
                     },
-                    badges = mapOf(1 to activeCount),
+                    badges = mapOf(2 to activeCount),
                 )
             } else if (miniVisible) Spacer(Modifier.navigationBarsPadding().height(8.dp))
         }

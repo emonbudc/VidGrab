@@ -394,7 +394,8 @@ class UpdateManager(
         private const val KEY_AUTO_FAILED = "auto_failed_version"
         private const val KEY_CACHED = "cached_release"
         private const val KEY_LAST_RUN = "last_run_version"
-        private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        // One hour: back-to-back releases must show up the same day, not after a 6-hour throttle.
+        private const val CHECK_INTERVAL_MS = 60 * 60 * 1000L
         /** Version waiting for the install permission (survives Android restarting the app). */
         private const val KEY_RESUME = "resume_version"
         /** When this app handed an update to the installer: the new version reopens the app only right after that. */

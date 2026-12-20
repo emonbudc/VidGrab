@@ -21,8 +21,20 @@ interface MediaRepository {
     suspend fun search(query: String, filter: SearchFilter, page: Any? = null): Page<MediaItem>
     suspend fun discover(page: Any? = null): Page<MediaItem>
     suspend fun details(url: String, forceRefresh: Boolean = false): VideoDetails
-    /** Warms the details cache for likely-next videos. Wi-Fi only; failures are silent. */
-    suspend fun prefetchDetails(urls: List<String>) = Unit
+    /**
+     * Warms the details cache for likely-next videos, in order. Honors [mode]
+     * (Wi-Fi only by default); failures are silent. Returns the URLs actually warmed.
+     */
+    suspend fun prefetchDetails(
+        urls: List<String>,
+        mode: com.vidgrab.app.core.model.PrefetchMode = com.vidgrab.app.core.model.PrefetchMode.WIFI_ONLY,
+    ): List<String> = emptyList()
+    /** True on Wi-Fi/ethernet right now (stream-head prefetch stays Wi-Fi-only). */
+    fun isOnWifi(): Boolean = false
+    /** Records that [url]'s stream head was prefetched ([bytes] downloaded) for hit/waste metrics. */
+    fun recordHeadPrefetch(url: String, bytes: Long) = Unit
+    /** A page of Shorts for the swipe feed (account feed first, search fallback). */
+    suspend fun shorts(page: Any? = null): Page<MediaItem> = Page(emptyList(), null)
     /** Account-personalized related videos; null when signed out or unsupported. */
     suspend fun related(url: String): List<MediaItem>? = null
     suspend fun comments(url: String, page: Any? = null): Page<Comment>
