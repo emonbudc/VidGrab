@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-19T09:10:23.276Z",
+  "generatedAt": "2026-12-20T09:19:53.401Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
-    "installs": 80,
-    "installUsers": 80,
-    "videoDownloads": 1132,
+    "installs": 81,
+    "installUsers": 81,
+    "videoDownloads": 1353,
     "videoDownloadUsers": 40,
-    "activeUsers28d": 31,
-    "sessions28d": 272,
-    "crashFreeUsersRate": 0.9714285714285714,
+    "activeUsers28d": 33,
+    "sessions28d": 284,
+    "crashFreeUsersRate": 0.972972972972973,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-06",
-        "count": 35
-      },
       {
         "date": "2026-12-07",
         "count": 14
@@ -66,7 +62,11 @@
       },
       {
         "date": "2026-12-19",
-        "count": 2
+        "count": 223
+      },
+      {
+        "date": "2026-12-20",
+        "count": 0
       }
     ]
   },
@@ -75,13 +75,13 @@
     "intervalDays": 7,
     "summaryDays": 90,
     "summary": {
-      "totalUsers": 90,
-      "totalSessions": 1088,
+      "totalUsers": 91,
+      "totalSessions": 1113,
       "events": 9,
       "impactedUsers": 4,
       "impactedSessions": 8,
-      "crashFreeUsersPercent": 95.55556,
-      "crashFreeSessionsPercent": 99.2647
+      "crashFreeUsersPercent": 95.60439,
+      "crashFreeSessionsPercent": 99.28122
     },
     "issueCount": 2,
     "openIssues": 2,
@@ -108,7 +108,7 @@
           "SIGNAL_FRESH"
         ],
         "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B2499140044000172E5ACDBE6445EF4_2298909867082856329",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/ea43608101f3a0dd3c3bb1b5d9a15537?&time=1797066627000:1797671427000"
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/ea43608101f3a0dd3c3bb1b5d9a15537?&time=1797153597000:1797758397000"
       },
       {
         "id": "861a9e552e0f0202468231e14efae79e",
@@ -127,7 +127,7 @@
           "SIGNAL_FRESH"
         ],
         "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B227171017600010857290B4BF5977A_2298303302893873833",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1797066627000:1797671427000"
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1797153597000:1797758397000"
       }
     ]
   },
