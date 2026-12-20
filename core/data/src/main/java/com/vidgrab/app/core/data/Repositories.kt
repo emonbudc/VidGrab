@@ -20,7 +20,10 @@ interface MediaRepository {
     suspend fun suggestions(query: String): List<String>
     suspend fun search(query: String, filter: SearchFilter, page: Any? = null): Page<MediaItem>
     suspend fun discover(page: Any? = null): Page<MediaItem>
-    suspend fun details(url: String, forceRefresh: Boolean = false): VideoDetails
+    /** [hedge] = hedged parallel extraction for immediate playback; background warming leaves it off. */
+    suspend fun details(url: String, forceRefresh: Boolean = false, hedge: Boolean = false): VideoDetails
+    /** Drops any cached extraction for [url] (e.g. its stream link was refused with HTTP 403). */
+    fun invalidateDetails(url: String) = Unit
     /**
      * Warms the details cache for likely-next videos, in order. Honors [mode]
      * (Wi-Fi only by default); failures are silent. Returns the URLs actually warmed.

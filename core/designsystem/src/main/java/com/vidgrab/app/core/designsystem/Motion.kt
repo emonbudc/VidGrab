@@ -26,6 +26,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 object QtMotion {
     val press = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
@@ -61,10 +64,28 @@ fun Modifier.pressable(
         }
 }
 
+/** True when the system animator scale is off — shimmer/Ken Burns stay still. */
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+}
+
 /** Animated loading placeholder ("skeleton") instead of spinners for content that has a known shape. */
 fun Modifier.shimmer(): Modifier = composed {
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
+    if (rememberReducedMotion()) {
+        return@composed background(base)
+    }
     val t = rememberInfiniteTransition(label = "shimmer")
     val x = t.animateFloat(-600f, 1600f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "x")
     // Read in the draw phase only: a page of skeletons repaints each frame instead of recomposing.

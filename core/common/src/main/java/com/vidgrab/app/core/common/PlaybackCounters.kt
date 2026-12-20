@@ -57,4 +57,55 @@ object PlaybackCounters {
         headHits = prefetchHeadHits.getAndSet(0),
         wasteBytes = prefetchWasteBytes.getAndSet(0),
     )
+
+    // --- Loading UX: how often a spinner actually showed, and for how long. ---
+    private val spinnerShown = AtomicInteger(0)
+    private val spinnerMs = AtomicLong(0)
+    private val spinnerFlickers = AtomicInteger(0)
+
+    /** One spinner episode ended; [shownMs] under the minimum-visible floor is a flicker. */
+    fun recordSpinnerEpisode(shownMs: Long) {
+        if (shownMs <= 0) return
+        spinnerShown.incrementAndGet()
+        spinnerMs.addAndGet(shownMs)
+        if (shownMs < LoadingStages.SPINNER_MIN_VISIBLE_MS) spinnerFlickers.incrementAndGet()
+    }
+
+    // --- Hedged extraction + HTTP 403 recovery. ---
+    private val hedgeStarted = AtomicInteger(0)
+    private val hedgeSecondaryWins = AtomicInteger(0)
+    private val http403 = AtomicInteger(0)
+    private val recoverySuccess = AtomicInteger(0)
+    private val recoveryFailure = AtomicInteger(0)
+
+    fun recordHedge(winner: ExtractionPath, hedged: Boolean) {
+        if (hedged) hedgeStarted.incrementAndGet()
+        if (winner == ExtractionPath.SECONDARY) hedgeSecondaryWins.incrementAndGet()
+    }
+
+    fun recordHttp403() = http403.incrementAndGet()
+    fun recordRecovery(success: Boolean) =
+        if (success) recoverySuccess.incrementAndGet() else recoveryFailure.incrementAndGet()
+
+    data class LoadingSummary(
+        val spinnerShown: Int,
+        val spinnerMs: Long,
+        val spinnerFlickers: Int,
+        val hedgeStarted: Int,
+        val hedgeSecondaryWins: Int,
+        val http403: Int,
+        val recoverySuccess: Int,
+        val recoveryFailure: Int,
+    )
+
+    fun consumeLoadingSummary(): LoadingSummary = LoadingSummary(
+        spinnerShown = spinnerShown.getAndSet(0),
+        spinnerMs = spinnerMs.getAndSet(0),
+        spinnerFlickers = spinnerFlickers.getAndSet(0),
+        hedgeStarted = hedgeStarted.getAndSet(0),
+        hedgeSecondaryWins = hedgeSecondaryWins.getAndSet(0),
+        http403 = http403.getAndSet(0),
+        recoverySuccess = recoverySuccess.getAndSet(0),
+        recoveryFailure = recoveryFailure.getAndSet(0),
+    )
 }

@@ -168,5 +168,8 @@ fun LazyListState.OnNearEnd(buffer: Int = 4, onLoadMore: () -> Unit) {
             info.totalItemsCount > 0 && last >= info.totalItemsCount - 1 - buffer
         }
     }
-    LaunchedEffect(near) { if (near) load() }
+    val total by remember { derivedStateOf { layoutInfo.totalItemsCount } }
+    // Keyed on total too: if a load appends too few items (or none), the list
+    // is still near its end and must ask again instead of stalling there.
+    LaunchedEffect(near, total) { if (near) load() }
 }

@@ -61,9 +61,43 @@ internal class MediaRepositoryImpl(
     override fun canExtract(url: String) = extractor.canHandle(url)
     override fun linkKind(url: String) = extractor.linkKind(url)
 
-    override suspend fun details(url: String, forceRefresh: Boolean): VideoDetails {
+    private fun cacheKeyFor(url: String) =
+        "${com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)}#${BrowserSession.sessionKey(url)}"
+
+    override fun invalidateDetails(url: String) {
+        detailsCache.remove(cacheKeyFor(url))
+    }
+
+    // The extraction path that won last time leads next time (owner-approved
+    // hedged parallel): a path that keeps producing playable links first
+    // should not keep waiting behind the one that keeps failing.
+    @Volatile
+    private var preferredPath: com.vidgrab.app.core.common.ExtractionPath? = null
+
+    private fun preferredPath(): com.vidgrab.app.core.common.ExtractionPath {
+        preferredPath?.let { return it }
+        val saved = context?.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            ?.getString(KEY_PREFERRED_PATH, null)
+        val path = if (saved == com.vidgrab.app.core.common.ExtractionPath.SECONDARY.name) {
+            com.vidgrab.app.core.common.ExtractionPath.SECONDARY
+        } else {
+            com.vidgrab.app.core.common.ExtractionPath.PRIMARY
+        }
+        preferredPath = path
+        return path
+    }
+
+    private fun rememberWinner(path: com.vidgrab.app.core.common.ExtractionPath) {
+        if (preferredPath == path) return
+        preferredPath = path
+        context?.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            ?.edit()?.putString(KEY_PREFERRED_PATH, path.name)?.apply()
+    }
+
+    override suspend fun details(url: String, forceRefresh: Boolean, hedge: Boolean): VideoDetails {
         val now = System.currentTimeMillis()
-        val cacheKey = "${com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)}#${BrowserSession.sessionKey(url)}"
+        val cacheKey = cacheKeyFor(url)
+        if (forceRefresh) detailsCache.remove(cacheKey)
         sweepPrefetchWaste(now)
         if (!forceRefresh) detailsCache.get(cacheKey)?.let { (at, d) ->
             if (now - at < CACHE_MS) {
@@ -81,20 +115,27 @@ internal class MediaRepositoryImpl(
                 return d
             }
         }
-        val details = try {
-            val extracted = extractor.details(url)
-            if (universal != null && BrowserSession.isYouTubeHost(url) && !extracted.hasPlayableStream()) {
-                universal.extract(url, BrowserSession.headers(url))?.toVideoDetails(url, extracted.related) ?: extracted
-            } else {
-                extracted
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            // NewPipe still refuses some signed-in videos (older clients, changed age gates). The bundled
-            // yt-dlp handles YouTube login cookies better, so use it as a last resort for YouTube links.
-            if (universal == null || !BrowserSession.isYouTubeHost(url)) throw error
-            universal.extract(url, BrowserSession.headers(url))?.toVideoDetails(url) ?: throw error
+        val details = if (hedge && universal != null && BrowserSession.isYouTubeHost(url)) {
+            // Hedged parallel extraction (owner's design): the fast path starts
+            // alone; yt-dlp joins only if no playable link arrived within
+            // 800ms or the first path failed/was refused. First playable wins,
+            // the loser is cancelled, and the winner leads next time. A normal
+            // fast play still costs exactly one request.
+            val result = com.vidgrab.app.core.common.hedgedRace(
+                primary = { extractor.details(url) },
+                secondary = {
+                    universal.extract(url, BrowserSession.headers(url))?.toVideoDetails(url)
+                        ?: throw IllegalStateException("yt-dlp produced no playable stream")
+                },
+                hedgeDelayMs = HEDGE_DELAY_MS,
+                preferred = preferredPath(),
+                isPlayable = { it.hasPlayableStream() },
+            )
+            com.vidgrab.app.core.common.PlaybackCounters.recordHedge(result.winner, result.hedged)
+            rememberWinner(result.winner)
+            result.value
+        } else {
+            extractor.details(url)
         }
         return details.copy(related = details.related.distinctBy { i -> i.url })
             .also { detailsCache.put(cacheKey, now to it) }
@@ -109,7 +150,7 @@ internal class MediaRepositoryImpl(
         val warmed = mutableListOf<String>()
         for (u in urls) {
             try {
-                details(u)
+                details(u, hedge = false)
                 synchronized(prefetchedDetailsAt) {
                     prefetchedDetailsAt[com.vidgrab.app.core.common.Urls.canonicalVideoKey(u)] =
                         System.currentTimeMillis()
@@ -255,7 +296,11 @@ internal class MediaRepositoryImpl(
             }
         }
         var attempts = 0
-        while (out.size < RELATED_PAGE_MIN && attempts < 4) {
+        // Duplicate-only pages must not end the list: keep pulling (account
+        // continuation, then seed expansion) until fresh items land or every
+        // source is genuinely exhausted. The old 4-attempt cap returned an
+        // empty page that the UI never re-requested — scroll looked finished.
+        while (out.size < RELATED_PAGE_MIN && attempts < 16) {
             attempts++
             if (!cursor.accountDone) {
                 val accountPage = try {
@@ -265,7 +310,9 @@ internal class MediaRepositoryImpl(
                 } catch (_: Throwable) {
                     null
                 }
-                if (accountPage == null) {
+                if (accountPage == null || accountPage.items.isEmpty()) {
+                    // Continuation failed or ran dry: seed expansion starts now,
+                    // in this same call, instead of returning an empty page.
                     cursor.accountDone = true
                 } else {
                     take(accountPage.items)
@@ -276,7 +323,7 @@ internal class MediaRepositoryImpl(
             }
             val seed = cursor.seedQueue.removeFirstOrNull() ?: break
             val seedDetails = try {
-                details(seed)
+                details(seed, hedge = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -332,6 +379,9 @@ internal class MediaRepositoryImpl(
         const val CACHE_MS = 30 * 60 * 1000L
         const val SHORTS_PAGE_MIN = 10
         const val RELATED_PAGE_MIN = 10
+        const val HEDGE_DELAY_MS = 800L
+        const val PREFS = "vidgrab_extraction"
+        const val KEY_PREFERRED_PATH = "preferred_path"
         val SHORTS_QUERIES = listOf("#shorts", "funny shorts", "viral shorts", "bangla shorts")
     }
 }

@@ -140,7 +140,13 @@ private fun ShortsPage(
 ) {
     val playerState by vm.player.state.collectAsStateWithLifecycle()
     val saved by vm.savedFlow.collectAsStateWithLifecycle()
-    val isCurrent = playerState.current?.id == "web:" + item.url
+    // Compare by video id, not URL string: the feed's link (shorts/… or
+    // watch?…&params) and the extractor's canonical link differ, and the old
+    // string match stayed false forever — the spinner never left even while
+    // the Short was playing.
+    val currentId = com.vidgrab.app.core.common.Urls.youtubeVideoId(playerState.current?.id)
+    val isCurrent = playerState.current?.id == "web:" + item.url ||
+        (currentId != null && currentId == com.vidgrab.app.core.common.Urls.youtubeVideoId(item.url))
     val bottomPad = LocalBottomBarHeight.current
 
     Box(
@@ -169,14 +175,27 @@ private fun ShortsPage(
                 Icon(QtIcons.Play, "Play", tint = Color.White, modifier = Modifier.size(44.dp))
             }
         }
-        if (active && (playerState.isBuffering || (!isCurrent && !failed))) {
-            // Delayed spinner: near-instant starts (prefetch hit) never flicker.
-            var visible by remember(item.url) { mutableStateOf(false) }
-            LaunchedEffect(item.url) {
-                delay(400)
-                visible = true
+        // Loading overlay: staged like the main player, and it leaves the
+        // moment the Short is actually playing (first frame rendered) —
+        // never stuck over a playing video, loop or swipe alike.
+        val loadingNow = active && !failed && playerState.error == null && !playerState.isPlaying &&
+            (playerState.isBuffering || !isCurrent)
+        var spinnerVisible by remember(item.url) { mutableStateOf(false) }
+        LaunchedEffect(loadingNow, item.url) {
+            if (loadingNow) {
+                delay(600)
+                spinnerVisible = true
+            } else {
+                spinnerVisible = false
             }
-            if (visible) PlayerSpinner(Modifier.align(Alignment.Center))
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            spinnerVisible && loadingNow,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            PlayerSpinner()
         }
         if (active && failed) {
             Column(

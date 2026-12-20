@@ -49,6 +49,45 @@ class ShortsViewModel(
     val ui: StateFlow<ShortsUi> = _ui
 
     private var nextPage: Any? = null
+    private var recoveryUrl: String? = null
+    private var recoveryTried = false
+    private var shortRecovering = false
+
+    private fun isPlayingItem(url: String): Boolean {
+        val current = player.state.value.current?.id ?: return false
+        if (current == "web:" + url) return true
+        val a = com.vidgrab.app.core.common.Urls.youtubeVideoId(current)
+        return a != null && a == com.vidgrab.app.core.common.Urls.youtubeVideoId(url)
+    }
+
+    init {
+        // A refused stream (HTTP 403) recovers once behind the scenes with a
+        // fresh hedged extraction; only a second failure shows retry.
+        viewModelScope.launch {
+            player.state.collect { state ->
+                val item = _ui.value.items.getOrNull(_ui.value.currentIndex) ?: return@collect
+                if (state.isPlaying) {
+                    shortRecovering = false
+                    if (recoveryTried && recoveryUrl == item.url) {
+                        PlaybackCounters.recordRecovery(true)
+                    }
+                    recoveryTried = false
+                    recoveryUrl = null
+                } else if (state.error != null && isPlayingItem(item.url) && !shortRecovering) {
+                    if (!recoveryTried || recoveryUrl != item.url) {
+                        recoveryTried = true
+                        recoveryUrl = item.url
+                        shortRecovering = true
+                        media.invalidateDetails(item.url)
+                        playAt(_ui.value.currentIndex, force = true, recovery = true)
+                    } else if (_ui.value.failedUrl != item.url) {
+                        PlaybackCounters.recordRecovery(false)
+                        _ui.update { it.copy(failedUrl = item.url) }
+                    }
+                }
+            }
+        }
+    }
     private var started = false
     private var playJob: Job? = null
     private var prefetchJob: Job? = null
@@ -64,7 +103,7 @@ class ShortsViewModel(
         if (started) {
             // Coming back to the tab: resume the settled Short if it is still loaded.
             val item = _ui.value.items.getOrNull(_ui.value.currentIndex) ?: return
-            if (player.state.value.current?.id == "web:" + item.url && !player.state.value.isPlaying) {
+            if (isPlayingItem(item.url) && !player.state.value.isPlaying) {
                 player.resume()
             }
             return
@@ -124,7 +163,7 @@ class ShortsViewModel(
         val s = _ui.value
         if (index !in s.items.indices) return
         if (index >= s.items.lastIndex - 2) loadMore()
-        if (index == s.currentIndex && player.state.value.current?.id == "web:" + s.items[index].url) {
+        if (index == s.currentIndex && isPlayingItem(s.items[index].url)) {
             if (!player.state.value.isPlaying && !player.state.value.ended) player.resume()
             return
         }
@@ -132,7 +171,8 @@ class ShortsViewModel(
         playAt(index)
     }
 
-    private fun playAt(index: Int, force: Boolean = false) {
+    private fun playAt(index: Int, force: Boolean = false, recovery: Boolean = false) {
+        if (!recovery) shortRecovering = false
         val item = _ui.value.items.getOrNull(index) ?: return
         currentUrl.value = item.url
         // Swipe stops the old Short's sound at once; extraction of the new one must
@@ -144,10 +184,11 @@ class ShortsViewModel(
         _ui.update { it.copy(failedUrl = null) }
         playJob = viewModelScope.launch {
             val details = try {
-                media.details(item.url, force)
+                media.details(item.url, force, hedge = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
+                shortRecovering = false
                 if (_ui.value.currentIndex == index) _ui.update { it.copy(failedUrl = item.url) }
                 return@launch
             }
@@ -163,6 +204,7 @@ class ShortsViewModel(
             d.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
         )
         val uri = option?.url ?: d.playbackUrl ?: d.hlsUrl ?: run {
+            shortRecovering = false
             _ui.update { it.copy(failedUrl = d.item.url) }
             return
         }
@@ -249,7 +291,7 @@ class ShortsViewModel(
     /** Leaving the Shorts tab pauses its video; off-screen media never keeps playing here. */
     fun onLeave() {
         val item = _ui.value.items.getOrNull(_ui.value.currentIndex) ?: return
-        if (player.state.value.current?.id == "web:" + item.url) player.pause()
+        if (isPlayingItem(item.url)) player.pause()
         prefetchJob?.cancel()
     }
 

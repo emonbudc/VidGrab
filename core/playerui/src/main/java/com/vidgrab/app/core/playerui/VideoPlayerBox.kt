@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -56,7 +58,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -91,8 +93,8 @@ class PlayerOption(val icon: ImageVector, val label: String, val selected: Boole
 /** The Quality row of the settings sheet: [current] ("Auto (720p)", "1080p"…) and the [options] to switch to. */
 class QualityMenu(val current: String, val options: List<String>, val onSelect: (String) -> Unit)
 
-/** What autoplay plays when the video ends. */
-class UpNext(val onPlay: () -> Unit)
+/** What autoplay plays when the video ends; title/thumbnail feed the last-3s card. */
+class UpNext(val onPlay: () -> Unit, val title: String? = null, val thumbnail: String? = null)
 
 /**
  * The app's video player, laid out like YouTube's: collapse at the top left, autoplay / picture-in-picture / captions /
@@ -124,6 +126,8 @@ fun VideoPlayerBox(
     /** Next button when the player has no queue of its own (the video page's next suggestion). */
     onNext: (() -> Unit)? = null,
     upNext: UpNext? = null,
+    /** Recovery is running behind the scenes; don't flash the raw error. */
+    hideError: Boolean = false,
 ) {
     val context = LocalContext.current
     var controlsVisible by remember { mutableStateOf(true) }
@@ -203,22 +207,85 @@ fun VideoPlayerBox(
         }
         // Until the first frame: the video's own thumbnail instead of a black box, faded out as the picture arrives.
         val poster = state.current?.artwork?.takeIf { !state.audioOnly && state.error == null }
+        val reducedMotion = com.vidgrab.app.core.designsystem.rememberReducedMotion()
         androidx.compose.animation.AnimatedVisibility(poster != null && state.videoWidth == 0, enter = fadeIn(tween(0)), exit = fadeOut(tween(300))) {
-            com.vidgrab.app.core.ui.FallbackImage(poster, Modifier.fillMaxSize(), androidx.compose.ui.layout.ContentScale.Fit)
-        }
-        if (!LocalPipMode.current) Box(Modifier.fillMaxSize().playerGestures(gestures))
-        val showSpinner = state.isBuffering || (poster != null && state.videoWidth == 0 && state.error == null && !state.isPlaying)
-        var spinnerVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(showSpinner) {
-            if (showSpinner) {
-                kotlinx.coroutines.delay(400)
-                spinnerVisible = true
-            } else {
-                spinnerVisible = false
+            Box(Modifier.fillMaxSize()) {
+                // Living thumbnail: a slow Ken Burns drift says "loading" without a spinner.
+                val drift = androidx.compose.animation.core.rememberInfiniteTransition(label = "poster")
+                val scale by drift.animateFloat(
+                    1f, if (reducedMotion) 1f else 1.04f,
+                    androidx.compose.animation.core.infiniteRepeatable(
+                        tween(6000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                        androidx.compose.animation.core.RepeatMode.Reverse,
+                    ), label = "posterScale",
+                )
+                com.vidgrab.app.core.ui.FallbackImage(
+                    poster,
+                    Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale },
+                    androidx.compose.ui.layout.ContentScale.Crop,
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)),
+                        ),
+                    ),
+                )
             }
         }
-        if (spinnerVisible && showSpinner && !(controlsVisible && overlayControls)) PlayerSpinner()
-        state.error?.let { err ->
+        if (!LocalPipMode.current) Box(Modifier.fillMaxSize().playerGestures(gestures))
+        // Staged loading feedback (Minimal-Premium): a stall stays invisible
+        // first, then only the progress line hints, and a spinner appears
+        // solely for a genuinely long wait. First load gives the thumbnail
+        // 600ms before any ring. No fake percentages anywhere.
+        val firstLoad = state.videoWidth == 0 && !state.ended
+        val loadingNow = state.error == null &&
+            (state.isBuffering || (poster != null && firstLoad && !state.isPlaying))
+        var bufferStage by remember { mutableStateOf(com.vidgrab.app.core.common.BufferStage.NONE) }
+        var spinnerShownAt by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(loadingNow, firstLoad) {
+            if (!loadingNow) {
+                // Minimum visible time: a spinner that appeared must not flicker off.
+                val shownFor = if (spinnerShownAt > 0) System.currentTimeMillis() - spinnerShownAt else Long.MAX_VALUE
+                if (bufferStage == com.vidgrab.app.core.common.BufferStage.SPINNER &&
+                    shownFor < com.vidgrab.app.core.common.LoadingStages.SPINNER_MIN_VISIBLE_MS
+                ) {
+                    delay(com.vidgrab.app.core.common.LoadingStages.SPINNER_MIN_VISIBLE_MS - shownFor)
+                }
+                if (spinnerShownAt > 0) {
+                    com.vidgrab.app.core.common.PlaybackCounters.recordSpinnerEpisode(
+                        System.currentTimeMillis() - spinnerShownAt,
+                    )
+                    spinnerShownAt = 0
+                }
+                bufferStage = com.vidgrab.app.core.common.BufferStage.NONE
+            } else {
+                val startedAt = System.currentTimeMillis()
+                while (true) {
+                    val stage = com.vidgrab.app.core.common.LoadingStages.stage(
+                        System.currentTimeMillis() - startedAt, firstLoad,
+                    )
+                    if (stage == com.vidgrab.app.core.common.BufferStage.SPINNER && spinnerShownAt == 0L) {
+                        spinnerShownAt = System.currentTimeMillis()
+                    }
+                    bufferStage = stage
+                    delay(100)
+                }
+            }
+        }
+        val spinnerVisible = bufferStage == com.vidgrab.app.core.common.BufferStage.SPINNER
+        if (spinnerVisible && !(controlsVisible && overlayControls)) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                PlayerSpinner(if (firstLoad) Modifier.size(38.dp) else Modifier.size(46.dp))
+            }
+        }
+        if (bufferStage == com.vidgrab.app.core.common.BufferStage.LINE_HINT && state.durationMs > 0) {
+            LineProgress(
+                position, state.bufferedMs, state.durationMs,
+                Modifier.align(Alignment.BottomStart).fillMaxWidth(), hint = !reducedMotion,
+            )
+        }
+        if (!hideError) state.error?.let { err ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                 Text("An error occurred. Tap to retry.", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                 Text(err, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
@@ -258,7 +325,7 @@ fun VideoPlayerBox(
                             }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (state.isBuffering) PlayerSpinner(Modifier.size(40.dp))
+                        if (state.isBuffering && spinnerVisible) PlayerSpinner(Modifier.size(40.dp))
                         else Icon(
                             when { state.ended -> QtIcons.Replay; state.isPlaying -> QtIcons.Pause; else -> QtIcons.Play },
                             if (state.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(if (fullscreen) 48.dp else 40.dp),
@@ -286,7 +353,44 @@ fun VideoPlayerBox(
             }
         }
         if (!LocalPipMode.current) GestureOverlays(feedback, state.durationMs, controller.prefs)
-        // Autoplay: start the next suggestion the moment the video ends, with no countdown overlay.
+        // Autoplay preview: in the last 3 seconds the up-next card fades in
+        // (cancellable via the autoplay switch) instead of a hard cut.
+        val remainingMs = state.durationMs - position
+        val showUpNextCard = upNext?.title != null && autoplay == true && sleepAt != -1L &&
+            state.isPlaying && state.durationMs > 0 && remainingMs in 1..3_000
+        AnimatedVisibility(
+            showUpNextCard,
+            enter = fadeIn(tween(300)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 44.dp),
+        ) {
+            Row(
+                Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .pressable(scaleDown = 0.97f, onClick = { upNext?.onPlay() })
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        progress = { (remainingMs / 3_000f).coerceIn(0f, 1f) },
+                        color = Color.White, trackColor = Color.White.copy(alpha = 0.25f),
+                        strokeWidth = 2.dp, modifier = Modifier.size(30.dp),
+                    )
+                    Icon(QtIcons.Play, "Play next", tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+                Column(Modifier.padding(start = 8.dp).size(width = 150.dp, height = 36.dp)) {
+                    Text("Up next", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        upNext?.title.orEmpty(), color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TopIcon(QtIcons.Close, "Cancel autoplay") { onAutoplayChange(false); touch() }
+            }
+        }
+        // Autoplay: start the next suggestion the moment the video ends.
         // Sleep timer "End of video" means stop here, not autoplay the next one.
         if (state.ended && overlayControls && upNext != null && autoplay == true && sleepAt != -1L) {
             LaunchedEffect(state.ended) { upNext.onPlay() }
@@ -378,11 +482,18 @@ private fun AutoplaySwitch(on: Boolean, onChange: (Boolean) -> Unit) {
 
 /** Thin progress line along the bottom edge while the controls are hidden. */
 @Composable
-private fun LineProgress(position: Long, buffered: Long, duration: Long, modifier: Modifier) {
-    androidx.compose.foundation.Canvas(modifier.height(2.dp)) {
+private fun LineProgress(position: Long, buffered: Long, duration: Long, modifier: Modifier, hint: Boolean = false) {
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "lineHint")
+    val alpha by pulse.animateFloat(
+        0.35f, if (hint) 0.85f else 0.45f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            tween(700), androidx.compose.animation.core.RepeatMode.Reverse,
+        ), label = "lineAlpha",
+    )
+    androidx.compose.foundation.Canvas(modifier.height(if (hint) 3.dp else 2.dp)) {
         val d = duration.coerceAtLeast(1).toFloat()
         drawRect(Color.White.copy(alpha = 0.25f))
-        drawRect(Color.White.copy(alpha = 0.45f), size = size.copy(width = size.width * (buffered / d).coerceIn(0f, 1f)))
+        drawRect(Color.White.copy(alpha = alpha), size = size.copy(width = size.width * (buffered / d).coerceIn(0f, 1f)))
         drawRect(YtRed, size = size.copy(width = size.width * (position / d).coerceIn(0f, 1f)))
     }
 }

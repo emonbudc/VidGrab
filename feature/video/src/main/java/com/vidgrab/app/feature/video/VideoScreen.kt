@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +140,8 @@ fun VideoScreen(
         QualityMenu(if (currentQuality == "Auto") vm.autoLabel() else currentQuality, q) { vm.setQuality(it) }
     }
     val nextVideo: (() -> Unit)? = related?.let { r -> { onPlayNext(r) } }
-    val upNext = related?.let { r -> UpNext { onPlayNext(r) } }
+    val upNext = related?.let { r -> UpNext({ onPlayNext(r) }, r.title, r.thumbnail) }
+    val recovering by vm.recoveringFlow.collectAsStateWithLifecycle()
     val onAutoplay: (Boolean) -> Unit = { v -> scope.launch { settingsRepo.update { it.copy(autoplayNext = v) } } }
     val playerOptions = listOf(
         PlayerOption(if (saved) QtIcons.Bookmark else QtIcons.BookmarkBorder, if (saved) "Saved to Watch later" else "Watch later", saved) {
@@ -237,21 +240,39 @@ fun VideoScreen(
                             }
                         }
                         item { SectionHeader("Up next") }
-                        items(v.related, key = { it.url }) { r ->
-                            MediaRow(r, onClick = { onOpen(r) }, onDownload = { sheet.open(r) })
-                        }
-                        items(relatedMore.items, key = { "more:" + it.url }) { r ->
-                            MediaRow(r, onClick = { onOpen(r) }, onDownload = { sheet.open(r) })
-                        }
-                        if (relatedMore.loading) {
-                            item {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(Modifier.size(28.dp))
+                        if (v.related.isEmpty() && relatedMore.items.isEmpty()) {
+                            if (relatedMore.loading || relatedMore.hasMore) {
+                                // Suggestions still arriving: card skeletons in
+                                // the exact row shape, so nothing jumps later.
+                                items(3) { UpNextSkeletonRow() }
+                            } else {
+                                item {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            "No suggestions for this video.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        TextButton(onClick = { vm.loadMoreRelated() }) { Text("Try again") }
+                                    }
                                 }
                             }
+                        }
+                        items(v.related, key = { it.url }) { r ->
+                            Box(Modifier.animateItem()) {
+                                MediaRow(r, onClick = { onOpen(r) }, onDownload = { sheet.open(r) })
+                            }
+                        }
+                        items(relatedMore.items, key = { "more:" + it.url }) { r ->
+                            Box(Modifier.animateItem()) {
+                                MediaRow(r, onClick = { onOpen(r) }, onDownload = { sheet.open(r) })
+                            }
+                        }
+                        if (relatedMore.loading && (v.related.isNotEmpty() || relatedMore.items.isNotEmpty())) {
+                            items(2) { UpNextSkeletonRow() }
                         }
                     }
                     if (showAbout) AboutSheet(v, vm, onDismiss = { showAbout = false }, onChannel = onChannel)
@@ -270,6 +291,7 @@ fun VideoScreen(
                     onToggleFullscreen = { fullscreen = !fullscreen }, onCollapse = if (fullscreen) { { fullscreen = false } } else null,
                     showPrevNext = false, onRetry = vm::retry, options = playerOptions, onPip = { vm.player.setAudioOnly(false); leave(toPip = true) },
                     quality = qualityMenu, autoplay = appSettings.autoplayNext, onAutoplayChange = onAutoplay, onNext = nextVideo, upNext = upNext,
+                    hideError = recovering,
                 )
             }
         }
@@ -501,14 +523,67 @@ private fun copyText(context: Context, label: String, text: String) {
     Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
 }
 
-/** The player area while the page loads: the video's thumbnail (when known) under the loading ring. */
+/**
+ * The player area while the page loads (Minimal-Premium): the thumbnail lives
+ * (slow drift + gradient) and the ring only appears if extraction takes over
+ * 600ms — a fast load never flashes a spinner.
+ */
 @Composable
 private fun PlayerLoading(thumbnail: String?) {
+    val reducedMotion = com.vidgrab.app.core.designsystem.rememberReducedMotion()
+    var spinnerVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(com.vidgrab.app.core.common.LoadingStages.FIRST_LOAD_SPINNER_MS)
+        spinnerVisible = true
+    }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        if (thumbnail != null) com.vidgrab.app.core.ui.FallbackImage(
-            thumbnail, Modifier.fillMaxSize(), androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.55f,
-        )
-        com.vidgrab.app.core.playerui.PlayerSpinner()
+        if (thumbnail != null) {
+            val drift = androidx.compose.animation.core.rememberInfiniteTransition(label = "loadingPoster")
+            val scale by drift.animateFloat(
+                1f, if (reducedMotion) 1f else 1.04f,
+                androidx.compose.animation.core.infiniteRepeatable(
+                    androidx.compose.animation.core.tween(6000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    androidx.compose.animation.core.RepeatMode.Reverse,
+                ), label = "loadingScale",
+            )
+            com.vidgrab.app.core.ui.FallbackImage(
+                thumbnail,
+                Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale },
+                androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.85f,
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)),
+                    ),
+                ),
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            spinnerVisible,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)),
+        ) {
+            com.vidgrab.app.core.playerui.PlayerSpinner(Modifier.size(38.dp))
+        }
+    }
+}
+
+/** One Up next card skeleton: same shape as a real row, shimmering. */
+@Composable
+private fun UpNextSkeletonRow() {
+    val bone = MaterialTheme.colorScheme.surfaceContainerHigh
+    fun Modifier.bone() = clip(RoundedCornerShape(12.dp)).background(bone).shimmer()
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(160.dp).aspectRatio(16f / 9f).bone())
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Box(Modifier.fillMaxWidth().height(14.dp).bone())
+            Box(Modifier.padding(top = 6.dp).fillMaxWidth(0.8f).height(14.dp).bone())
+            Box(Modifier.padding(top = 10.dp).fillMaxWidth(0.5f).height(11.dp).bone())
+        }
     }
 }
 

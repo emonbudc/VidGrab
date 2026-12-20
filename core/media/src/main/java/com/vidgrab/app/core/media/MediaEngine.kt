@@ -209,6 +209,7 @@ class MediaEngine private constructor(
         val extractionMs = PlaybackCounters.consumeExtractionMs()
         val thumbErrors = PlaybackCounters.consumeThumbnailErrors()
         val prefetch = PlaybackCounters.consumePrefetchSummary()
+        val loading = PlaybackCounters.consumeLoadingSummary()
         val summary = mapOf<String, Any?>(
             "ttff_bucket" to PlaybackTuning.bucketMs(sessionFirstFrameMs),
             "extraction_bucket" to PlaybackTuning.bucketMs(extractionMs),
@@ -222,6 +223,14 @@ class MediaEngine private constructor(
             "prefetch_details_hits" to prefetch.detailsHits,
             "prefetch_head_hits" to prefetch.headHits,
             "prefetch_waste_kb" to (prefetch.wasteBytes / 1024).coerceAtMost(100_000),
+            "spinner_shown" to loading.spinnerShown,
+            "spinner_bucket" to PlaybackTuning.bucketMs(loading.spinnerMs),
+            "spinner_flickers" to loading.spinnerFlickers,
+            "hedge_started" to loading.hedgeStarted,
+            "hedge_secondary_wins" to loading.hedgeSecondaryWins,
+            "http_403" to loading.http403,
+            "recovery_success" to loading.recoverySuccess,
+            "recovery_failure" to loading.recoveryFailure,
         )
         Log.i(TAG, "playback_session $summary")
         runCatching { onSessionMetrics?.invoke(summary) }
@@ -408,7 +417,14 @@ class MediaEngine private constructor(
             bufferingWatchdog.reset()
             _snapshot.value = _snapshot.value.copy(
                 isPlaying = false, isBuffering = false, ended = false,
-                error = "The video can't be played." + (httpStatus?.let { " (HTTP $it)" } ?: ""),
+                // Never show a raw 403: recovery runs behind this, and if it
+                // ultimately fails the user gets a sentence they can act on.
+                error = if (httpStatus == 403) {
+                    com.vidgrab.app.core.common.PlaybackCounters.recordHttp403()
+                    "The site refused this stream. Tap to retry."
+                } else {
+                    "The video can't be played." + (httpStatus?.let { " (HTTP $it)" } ?: "")
+                },
             )
         }
 

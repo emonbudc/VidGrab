@@ -59,6 +59,10 @@ class VideoViewModel(
     /** Automatic recovery from a dead stream: 1 = fresh extraction, 2 = muxed/HLS fallback, then give up. */
     private var recoveryAttempt = 0
     private var recovering = false
+    /** True while a dead stream (e.g. HTTP 403) is being recovered behind the scenes. */
+    private val _recovering = MutableStateFlow(false)
+    val recoveringFlow: StateFlow<Boolean> = _recovering
+    private var recoveryCounted = false
 
     /**
      * Auto quality ceiling. Starts at 720p; if playback keeps stalling mid-video the ceiling
@@ -93,10 +97,16 @@ class VideoViewModel(
             player.state.collect { state ->
                 trackBufferingForAutoQuality(state)
                 if (state.isPlaying) {
+                    if (recoveryAttempt > 0 && !recoveryCounted) {
+                        com.vidgrab.app.core.common.PlaybackCounters.recordRecovery(true)
+                        recoveryCounted = true
+                    }
                     recoveryAttempt = 0
                     recovering = false
+                    _recovering.value = false
                 } else if (state.error == null) {
                     recovering = false
+                    _recovering.value = false
                 } else {
                     recoverFromError()
                 }
@@ -130,6 +140,8 @@ class VideoViewModel(
         if (this.url != url) {
             recoveryAttempt = 0
             recovering = false
+            _recovering.value = false
+            recoveryCounted = false
             // Start at what the measured link can carry; a clean previous video earns one rung up.
             val measured = PlaybackTuning.startCapForBandwidth(player.estimatedBitrateBps())
             autoCap = if (!steppedDownThisVideo && playedMs > 60_000) {
@@ -164,18 +176,27 @@ class VideoViewModel(
         reload(force, resumeAt = null)
     }
 
-    private fun reload(force: Boolean, resumeAt: Long?) {
+    private fun reload(force: Boolean, resumeAt: Long?, keepCurrent: Boolean = false) {
         val target = url ?: return
-        _details.value = LoadState.Loading
+        // Recovery keeps the page (and Up next) on screen; only the stream is replaced.
+        val previous = (_details.value as? LoadState.Success)?.data
+        if (!keepCurrent || previous == null) _details.value = LoadState.Loading
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val startedAt = System.currentTimeMillis()
-            val r = loadCatching { media.details(target, force) }
+            val r = loadCatching { media.details(target, force, hedge = true) }
             // A newer tap superseded this load while it was extracting: never play over it.
             if (url != target) return@launch
             com.vidgrab.app.core.common.PlaybackCounters.recordExtraction(
                 System.currentTimeMillis() - startedAt,
             )
+            if (r is LoadState.Error && keepCurrent && previous != null) {
+                // Fresh extraction failed too: keep the page, try the muxed fallback.
+                _details.value = LoadState.Success(previous)
+                recovering = false
+                recoverFromError()
+                return@launch
+            }
             _details.value = r
             if (r is LoadState.Success) {
                 // The video's own URL, not the link it was opened from (youtu.be/…?si=…), so it matches what was saved.
@@ -189,6 +210,9 @@ class VideoViewModel(
                 }
                 loadRelated(target)
                 prefetchRelated(r.data)
+                // No related at all (e.g. yt-dlp won the hedge): seed expansion
+                // from this video itself fills Up next instead of leaving it empty.
+                if (r.data.related.isEmpty()) loadMoreRelated()
             }
         }
     }
@@ -264,8 +288,9 @@ class VideoViewModel(
     private fun loadRelated(target: String) {
         relatedJob?.cancel()
         relatedJob = viewModelScope.launch {
-            // Let the first segments win the network; recommendations can wait a few seconds.
-            delay(4_000)
+            // Let the first segments win the network, but not for long: the
+            // account list merges in below without moving what's on screen.
+            delay(1_500)
             if (url != target) return@launch
             val page = try {
                 media.relatedPage(target)
@@ -274,14 +299,21 @@ class VideoViewModel(
             } catch (_: Throwable) {
                 null
             }
-            val related = page?.items
-            if (related.isNullOrEmpty() || url != target) return@launch
-            relatedCursor = page.nextPage
+            if (url != target) return@launch
             val data = (_details.value as? LoadState.Success)?.data ?: return@launch
-            val distinct = related.distinctBy { i -> i.url }
-            _details.value = LoadState.Success(data.copy(related = distinct))
-            // The account list may name a different up-next; fetch its extraction now too.
-            prefetchUrls(distinct, data.item.url)
+            val related = page?.items.orEmpty()
+            if (related.isEmpty()) {
+                // Signed out or continuation failed: seed expansion fills Up next.
+                if (data.related.isEmpty() && _relatedMore.value.items.isEmpty()) loadMoreRelated()
+                return@launch
+            }
+            relatedCursor = page?.nextPage
+            // Merge, never replace: cards already on screen (and the up-next
+            // being prefetched) stay put; account picks append below them.
+            val known = data.related.mapTo(mutableSetOf()) { it.url }
+            val merged = data.related + related.filter { known.add(it.url) }
+            _details.value = LoadState.Success(data.copy(related = merged))
+            prefetchUrls(merged, data.item.url)
         }
     }
 
@@ -293,27 +325,35 @@ class VideoViewModel(
         val data = (_details.value as? LoadState.Success)?.data ?: return
         _relatedMore.update { it.copy(loading = true) }
         relatedMoreJob = viewModelScope.launch {
-            val seeds = (data.related + state.items).map { it.url }
-            val page = try {
-                media.relatedMore(target, relatedCursor, seeds)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                null
+            // Keep pulling until fresh items land: a duplicate-only page used
+            // to end the scroll because the near-end trigger never re-fired.
+            var fresh: List<MediaItem> = emptyList()
+            var hasMore = true
+            var rounds = 0
+            while (fresh.isEmpty() && hasMore && rounds++ < 6) {
+                val current = (_details.value as? LoadState.Success)?.data ?: break
+                val seeds = (listOf(target) + current.related.map { it.url } +
+                    _relatedMore.value.items.map { it.url }).distinct()
+                val page = try {
+                    media.relatedMore(target, relatedCursor, seeds)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
+                if (url != target) return@launch
+                if (page == null) break
+                relatedCursor = page.nextPage
+                hasMore = page.nextPage != null
+                val known = seeds.toSet()
+                fresh = page.items.filter { it.url !in known }
             }
             if (url != target) return@launch
-            if (page == null) {
-                _relatedMore.update { it.copy(loading = false) }
-                return@launch
-            }
-            relatedCursor = page.nextPage
-            val known = seeds.toSet()
-            val fresh = page.items.filter { it.url !in known }
             _relatedMore.update {
                 it.copy(
                     items = (it.items + fresh).distinctBy { i -> i.url },
                     loading = false,
-                    hasMore = page.nextPage != null,
+                    hasMore = hasMore,
                 )
             }
         }
@@ -322,6 +362,9 @@ class VideoViewModel(
     fun retry() {
         recoveryAttempt = 0
         recovering = false
+        _recovering.value = false
+        recoveryCounted = false
+        url?.let { media.invalidateDetails(it) }
         url?.let { load(it, force = true) }
     }
 
@@ -331,17 +374,33 @@ class VideoViewModel(
      * position. After that the error stays for the manual retry button.
      */
     private fun recoverFromError() {
-        if (recovering || recoveryAttempt >= 2) return
         val loaded = (_details.value as? LoadState.Success)?.data ?: return
         val state = player.state.value
         if (state.current?.id != "web:" + loaded.item.url) return
+        if (recovering) return
+        if (recoveryAttempt >= 2) {
+            if (!recoveryCounted) {
+                com.vidgrab.app.core.common.PlaybackCounters.recordRecovery(false)
+                recoveryCounted = true
+            }
+            _recovering.value = false
+            return
+        }
         recovering = true
+        _recovering.value = true
         recoveryAttempt++
         val at = player.currentPositionMs
         if (recoveryAttempt == 1) {
-            reload(force = true, resumeAt = at)
+            // HTTP 403 = the cached stream link was refused (expired/IP-bound/
+            // bot check): drop it and re-extract through the hedged paths
+            // behind the scenes — the user never sees the raw refusal.
+            val refused = state.error?.contains("403") == true ||
+                state.error?.contains("refused this stream") == true
+            if (refused) url?.let { media.invalidateDetails(it) }
+            reload(force = true, resumeAt = at, keepCurrent = true)
         } else if (!playFallback(loaded, at)) {
             recovering = false
+            _recovering.value = false
         }
     }
 
