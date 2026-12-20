@@ -545,40 +545,6 @@ class ListPageViewModel(private val media: MediaRepository) : ViewModel() {
         }
     }
 
-    /** Appends the next related page; called as the list nears its end. Never just ends. */
-    fun loadMoreRelated() {
-        val target = url ?: return
-        val state = _relatedMore.value
-        if (state.loading || !state.hasMore) return
-        val data = (_details.value as? LoadState.Success)?.data ?: return
-        _relatedMore.update { it.copy(loading = true) }
-        relatedMoreJob = viewModelScope.launch {
-            val seeds = (data.related + state.items).map { it.url }
-            val page = try {
-                media.relatedMore(target, relatedCursor, seeds)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                null
-            }
-            if (url != target) return@launch
-            if (page == null) {
-                _relatedMore.update { it.copy(loading = false) }
-                return@launch
-            }
-            relatedCursor = page.nextPage
-            val known = seeds.toSet()
-            val fresh = page.items.filter { it.url !in known }
-            _relatedMore.update {
-                it.copy(
-                    items = (it.items + fresh).distinctBy { i -> i.url },
-                    loading = false,
-                    hasMore = page.nextPage != null,
-                )
-            }
-        }
-    }
-
     fun retry() { val u = url; url = ""; load(u, isChannel) }
 
     fun loadMore() {
