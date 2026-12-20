@@ -51,9 +51,18 @@ fun Thumbnail(
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     var model by remember(url) { mutableStateOf(url) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Decode at card size, not the source's full resolution: full-size bitmaps for every row
+    // were a visible scroll jank and memory cost on long lists.
+    val request = remember(model) {
+        coil3.request.ImageRequest.Builder(context)
+            .data(model)
+            .size(640, 360)
+            .build()
+    }
     Box(modifier.clip(RoundedCornerShape(corner.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         AsyncImage(
-            model = model,
+            model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -107,7 +116,13 @@ fun Avatar(url: String?, size: Int = 36, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         if (url == null) Icon(QtIcons.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size((size * 0.55f).dp))
-        else AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val request = remember(url) {
+                coil3.request.ImageRequest.Builder(context).data(url).size(144, 144).build()
+            }
+            AsyncImage(request, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
     }
 }
 

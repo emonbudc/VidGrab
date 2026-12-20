@@ -11,6 +11,8 @@ dependencies {
     api(libs.androidx.media3.exoplayer.hls)
     api(libs.androidx.media3.exoplayer.rtsp)
     api(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.datasource)
+    implementation(libs.androidx.media3.datasource.okhttp)
     api(libs.androidx.media)
     implementation(libs.okhttp)
     implementation(libs.androidx.core.ktx)

@@ -19,12 +19,18 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -41,6 +47,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** The state the media player reports, mapped to the small set of values the app's player UI needs. */
 data class MediaSnapshot(
@@ -68,30 +77,71 @@ class MediaEngine private constructor(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setUserAgent(USER_AGENT)
-        .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(15_000)
-        .setReadTimeoutMs(15_000)
-    // The signed-in browser session only applies to Google/YouTube URLs; every other source stays anonymous.
-    private val baseDataSourceFactory = ResolvingDataSource.Factory(DefaultDataSource.Factory(context, httpDataSourceFactory)) { spec ->
-        val session = BrowserSession.headers(spec.uri.toString())
-        if (session.isEmpty()) spec else spec.withRequestHeaders(session)
+    // One shared OkHttp client for playback: connection pooling and HTTP/2 mean the video and
+    // audio streams (and the next video) reuse warm connections instead of paying a fresh
+    // TCP+TLS handshake on every load, which was a large part of the start-up buffering.
+    private val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * On-disk playback cache. Rewatching, seeking back, or reopening a video serves bytes from
+     * disk instead of the network. Created lazily and kept for the process; if the cache cannot
+     * be opened (corrupt/locked) playback falls back to network-only rather than failing.
+     */
+    @Volatile
+    private var playbackCache: SimpleCache? = null
+    @Volatile
+    private var cacheFailed = false
+
+    private fun cache(): SimpleCache? {
+        playbackCache?.let { return it }
+        if (cacheFailed) return null
+        return synchronized(this) {
+            playbackCache ?: runCatching {
+                SimpleCache(
+                    File(context.cacheDir, "playback-cache"),
+                    LeastRecentlyUsedCacheEvictor(PlaybackTuning.CACHE_MAX_BYTES),
+                )
+            }.onFailure { error ->
+                cacheFailed = true
+                Log.w(TAG, "Playback cache unavailable, streaming without it", error)
+            }.getOrNull()?.also { playbackCache = it }
+        }
     }
 
-    /** Adds the current video's own headers (yt-dlp's cookies/user agent) on top of the browser session. */
-    private fun dataSourceFactory(headers: Map<String, String>): DataSource.Factory {
-        if (headers.isEmpty()) return baseDataSourceFactory
-        val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: USER_AGENT
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-        return ResolvingDataSource.Factory(DefaultDataSource.Factory(context, httpFactory)) { spec ->
-            val merged = BrowserSession.withSession(spec.uri.toString(), headers)
+    private fun httpFactory(userAgent: String): DataSource.Factory =
+        OkHttpDataSource.Factory(okHttpClient).setUserAgent(userAgent)
+
+    // The signed-in browser session only applies to Google/YouTube URLs; every other source stays anonymous.
+    private val baseDataSourceFactory = resolvingFactory(emptyMap(), USER_AGENT)
+
+    private fun resolvingFactory(headers: Map<String, String>, userAgent: String): DataSource.Factory =
+        ResolvingDataSource.Factory(DefaultDataSource.Factory(context, httpFactory(userAgent))) { spec ->
+            val merged = if (headers.isEmpty()) {
+                BrowserSession.headers(spec.uri.toString())
+            } else {
+                BrowserSession.withSession(spec.uri.toString(), headers)
+            }
             if (merged.isEmpty()) spec else spec.withRequestHeaders(merged)
         }
+
+    /** Adds the current video's own headers (yt-dlp's cookies/user agent) on top of the browser session. */
+    private fun dataSourceFactory(headers: Map<String, String>, cacheable: Boolean): DataSource.Factory {
+        val upstream = if (headers.isEmpty()) {
+            baseDataSourceFactory
+        } else {
+            val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: USER_AGENT
+            resolvingFactory(headers, userAgent)
+        }
+        // Only network media goes through the disk cache; local files and content URIs read direct.
+        val cache = if (cacheable) cache() else null
+        if (cache == null) return upstream
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     private var player: ExoPlayer? = null
@@ -372,7 +422,23 @@ class MediaEngine private constructor(private val context: Context) {
 
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        val p = ExoPlayer.Builder(context.applicationContext).build()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                PlaybackTuning.MIN_BUFFER_MS,
+                PlaybackTuning.MAX_BUFFER_MS,
+                PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
+                PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(PlaybackTuning.BACK_BUFFER_MS, true)
+            .build()
+        // Adaptive selection for HLS/DASH: quality follows the measured bandwidth instead of
+        // pinning the highest rendition and stalling when the network dips.
+        val trackSelector = DefaultTrackSelector(context.applicationContext, AdaptiveTrackSelection.Factory())
+        val p = ExoPlayer.Builder(context.applicationContext)
+            .setLoadControl(loadControl)
+            .setTrackSelector(trackSelector)
+            .build()
         p.addListener(listener)
         p.volume = volume
         player = p
@@ -380,8 +446,9 @@ class MediaEngine private constructor(private val context: Context) {
     }
 
     private fun buildSource(item: PlayItem, subtitle: SubtitleTrack?): MediaSource {
-        val sourceFactory = dataSourceFactory(item.headers)
         val mainUri = if (audioOnly) item.audioUri?.takeIf { it.isNotBlank() } ?: item.uri else item.uri
+        val cacheable = mainUri.startsWith("http://", true) || mainUri.startsWith("https://", true)
+        val sourceFactory = dataSourceFactory(item.headers, cacheable)
         val mainItem = mediaItem(mainUri, subtitle)
         val separateAudio = if (!audioOnly) item.audioUri?.takeIf { it.isNotBlank() } else null
         if (separateAudio != null && !isAdaptive(mainUri) && !isRtsp(mainUri)) {
@@ -397,6 +464,8 @@ class MediaEngine private constructor(private val context: Context) {
     private fun mediaItem(uriString: String, subtitle: SubtitleTrack?): ExoMediaItem {
         val uri = Uri.parse(uriString)
         val builder = ExoMediaItem.Builder().setUri(uri)
+        // Signed stream URLs change every extraction; a stable key lets the disk cache hit anyway.
+        PlaybackTuning.cacheKey(uriString)?.let(builder::setCustomCacheKey)
         inferMime(uri)?.let(builder::setMimeType)
         subtitle?.let { track ->
             val config = ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))

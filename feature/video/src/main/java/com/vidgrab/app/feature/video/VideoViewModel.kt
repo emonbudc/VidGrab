@@ -11,6 +11,7 @@ import com.vidgrab.app.core.data.SavedVideosRepository
 import com.vidgrab.app.core.model.SavedVideo
 import com.vidgrab.app.core.data.MediaRepository
 import com.vidgrab.app.core.media.PlayItem
+import com.vidgrab.app.core.media.PlaybackTuning
 import com.vidgrab.app.core.media.PlayerController
 import com.vidgrab.app.core.model.ChannelDetails
 import com.vidgrab.app.core.model.FormatKind
@@ -44,6 +45,17 @@ class VideoViewModel(
     /** Automatic recovery from a dead stream: 1 = fresh extraction, 2 = muxed/HLS fallback, then give up. */
     private var recoveryAttempt = 0
     private var recovering = false
+
+    /**
+     * Auto quality ceiling. Starts at 720p; if playback keeps stalling mid-video the ceiling
+     * steps down (720 → 480 → 360) and playback resumes at the same position on the lighter
+     * stream, instead of buffering at a bitrate the network cannot sustain.
+     */
+    private var autoCap = 720
+    private var bufferingEpisodes = 0
+    private var wasBuffering = false
+    private var hasPlayed = false
+    private var lastStepDownAtMs = 0L
     /** Whether this video is in Watch later. One flow for the screen's lifetime, following the loaded URL. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val savedFlow: StateFlow<Boolean> = pageUrl.flatMapLatest { u -> if (u == null) flowOf(false) else savedVideos.isSaved(u) }
@@ -52,6 +64,7 @@ class VideoViewModel(
     init {
         viewModelScope.launch {
             player.state.collect { state ->
+                trackBufferingForAutoQuality(state)
                 if (state.isPlaying) {
                     recoveryAttempt = 0
                     recovering = false
@@ -90,6 +103,10 @@ class VideoViewModel(
         if (this.url != url) {
             recoveryAttempt = 0
             recovering = false
+            autoCap = 720
+            bufferingEpisodes = 0
+            wasBuffering = false
+            hasPlayed = false
         }
         this.url = url
         reload(force, resumeAt = null)
@@ -158,6 +175,36 @@ class VideoViewModel(
         }
     }
 
+    /**
+     * Counts mid-playback buffering episodes in Auto mode. The initial load does not count;
+     * after [PlaybackTuning.BUFFERING_EPISODES_BEFORE_STEP_DOWN] stalls the Auto ceiling drops
+     * one rung and the lighter stream resumes from the same position. A cooldown keeps one bad
+     * patch of network from dropping quality twice in a row.
+     */
+    private fun trackBufferingForAutoQuality(state: com.vidgrab.app.core.media.PlaybackState) {
+        val loaded = (_details.value as? LoadState.Success)?.data ?: return
+        if (state.current?.id != "web:" + loaded.item.url || state.audioOnly) return
+        if (state.isPlaying) hasPlayed = true
+        val bufferingNow = state.isBuffering && state.error == null
+        if (bufferingNow && !wasBuffering && hasPlayed && _quality.value == AUTO) {
+            bufferingEpisodes++
+            val now = System.currentTimeMillis()
+            val nextCap = PlaybackTuning.steppedDownHeight(autoCap)
+            if (bufferingEpisodes >= PlaybackTuning.BUFFERING_EPISODES_BEFORE_STEP_DOWN &&
+                nextCap != null && now - lastStepDownAtMs > 30_000
+            ) {
+                autoCap = nextCap
+                bufferingEpisodes = 0
+                hasPlayed = false
+                lastStepDownAtMs = now
+                val speed = state.speed
+                play(loaded, audioOnly = false, at = player.currentPositionMs)
+                player.setSpeed(speed)
+            }
+        }
+        wasBuffering = bufferingNow
+    }
+
     /** Plays the single-file muxed (or HLS/DASH) stream instead of the merged video+audio pair. */
     private fun playFallback(d: VideoDetails, at: Long): Boolean {
         val audioOnly = player.state.value.audioOnly
@@ -201,10 +248,16 @@ class VideoViewModel(
             d.options.filter { it.kind == FormatKind.VIDEO && it.height == h && it.protocol == com.vidgrab.app.core.model.StreamProtocol.HTTP }
                 .maxByOrNull { if (it.audioUrl == null) 1 else 0 }
         }
-        // Auto: 720p (video-only + separate audio) for a sharper picture; fall back to the muxed stream.
+        // Auto: up to the current ceiling (720p, lower after repeated buffering) as video-only +
+        // separate audio; below the ceiling prefer the best available, else the muxed stream.
         val hd = chosen
-            ?: d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height in 361..720 }.maxByOrNull { it.height }
-            ?: d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null }.maxByOrNull { it.height }
+            ?: d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height in 361..autoCap }.maxByOrNull { it.height }
+            ?: d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height <= autoCap }.maxByOrNull { it.height }
+            ?: if (autoCap >= 720) {
+                d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null }.maxByOrNull { it.height }
+            } else {
+                null
+            }
         val (uri, audio) = when {
             audioOnly && d.audioPlaybackUrl != null -> d.audioPlaybackUrl to null
             item.isLive && d.hlsUrl != null -> d.hlsUrl to null
@@ -248,7 +301,7 @@ class VideoViewModel(
     /** The quality the Auto choice is playing, e.g. "Auto (720p)". */
     fun autoLabel(): String {
         val d = (details.value as? LoadState.Success)?.data ?: return AUTO
-        val h = d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height in 361..720 }.maxOfOrNull { it.height }
+        val h = d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height in 361..autoCap }.maxOfOrNull { it.height }
         return if (h != null) "$AUTO (${h}p)" else AUTO
     }
 
