@@ -221,7 +221,7 @@ class MediaEngine private constructor(
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {
-                override fun onCacheBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
                     sessionCacheBytes += cachedBytesRead
                 }
                 override fun onCacheIgnored(reason: Int) = Unit
