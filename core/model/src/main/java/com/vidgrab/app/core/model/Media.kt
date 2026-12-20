@@ -76,6 +76,10 @@ data class DownloadOption(
     val extractAudio: Boolean = false,
     /** This item's own picture, when the options are a post's items rather than formats of one video. */
     val thumbnail: String? = null,
+    /** Frames per second when known (0 = unknown); Auto playback prefers the lighter frame rate. */
+    val fps: Int = 0,
+    /** Video codec string when known (e.g. avc1…, vp09…); empty when unknown. */
+    val codec: String = "",
 ) {
     val totalSize get() = if (sizeBytes < 0) -1 else sizeBytes + audioSizeBytes.coerceAtLeast(0)
 }

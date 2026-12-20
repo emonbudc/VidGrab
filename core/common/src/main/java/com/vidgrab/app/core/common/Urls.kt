@@ -76,5 +76,48 @@ object Urls {
     /** The 11-character video id of any YouTube watch/shorts/live/youtu.be link, or null. */
     fun youtubeVideoId(url: String?): String? = url?.let { ytId.find(it)?.groupValues?.get(1) }
 
+    fun isShortsUrl(url: String?): Boolean = url?.contains("/shorts/") == true
+
+    /**
+     * The thumbnail a YouTube video always has, derived from its id alone. Shorts get the
+     * vertical frame (oar2); everything else hqdefault. This is the fallback that keeps a
+     * card/poster from going blank when an extractor hands back no thumbnail at all —
+     * which is exactly what happened to Shorts in the account feed and NewPipe paths.
+     */
+    fun youtubeThumbnail(videoUrl: String?, isShort: Boolean = isShortsUrl(videoUrl)): String? =
+        youtubeVideoId(videoUrl)?.let { id ->
+            if (isShort) "https://i.ytimg.com/vi/$id/oar2.jpg"
+            else "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+        }
+
+    /** [existing] when present, else the id-derived YouTube thumbnail (never null for YouTube videos). */
+    fun thumbnailOrFallback(videoUrl: String?, existing: String?, isShort: Boolean = isShortsUrl(videoUrl)): String? =
+        existing?.takeIf { it.isNotBlank() } ?: youtubeThumbnail(videoUrl, isShort)
+
+    /**
+     * Next step down when a thumbnail URL fails to load: vertical/maxres frames some videos
+     * don't have (404) drop to hqdefault, which every video has. Null when already smallest.
+     */
+    fun thumbnailFallback(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        for (variant in listOf("oar2.jpg", "maxresdefault.jpg", "sddefault.jpg")) {
+            if (url.contains(variant)) return url.replace(variant, "hqdefault.jpg")
+        }
+        var changed = false
+        val half = Regex("""([=][swh])(\d+)""").replace(url) { match ->
+            val size = match.groupValues[2].toIntOrNull()
+            if (size == null || size <= 480) match.value
+            else {
+                changed = true
+                match.groupValues[1] + (size / 2)
+            }
+        }
+        return if (changed) half else null
+    }
+
+    /** Canonical details-cache key: every link form of one YouTube video shares one entry. */
+    fun canonicalVideoKey(url: String): String =
+        youtubeVideoId(url)?.let { "yt:$it" } ?: url
+
     fun googleSearch(q: String) = "https://www.google.com/search?q=" + java.net.URLEncoder.encode(q, "UTF-8")
 }

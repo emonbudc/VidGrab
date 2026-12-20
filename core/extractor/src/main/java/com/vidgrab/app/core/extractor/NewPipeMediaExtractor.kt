@@ -160,10 +160,14 @@ class NewPipeMediaExtractor(
         val bestProgressive = progressive.filter { it.format == NpFormat.MPEG_4 }.maxByOrNull { it.height }
             ?: progressive.maxByOrNull { it.height }
         val bestAudio = info.audioStreams.filter { it.isUrl }.bestM4a()
+        val isShort = com.vidgrab.app.core.common.Urls.isShortsUrl(url) ||
+            (info.duration in 1..60 && info.videoStreams.any { it.width in 1 until it.height })
         val item = MediaItem(
             url = info.url,
             title = info.name,
-            thumbnail = info.thumbnails.best(),
+            thumbnail = com.vidgrab.app.core.common.Urls.thumbnailOrFallback(
+                info.url, info.thumbnails.best(isShort), isShort,
+            ),
             uploader = info.uploaderName.orEmpty(),
             uploaderUrl = info.uploaderUrl,
             uploaderAvatar = info.uploaderAvatars.best(),
@@ -171,6 +175,7 @@ class NewPipeMediaExtractor(
             viewCount = info.viewCount,
             uploadDate = info.uploadDate?.offsetDateTime()?.let(::relativeTime) ?: info.textualUploadDate,
             isLive = isLive,
+            isShort = isShort,
         )
         VideoDetails(
             item = item,
@@ -229,24 +234,44 @@ class NewPipeMediaExtractor(
         // 1440p/4K. They're merged into MP4 by Media3, which takes VP9/AV1 on any Android version.
         fun rank(v: org.schabi.newpipe.extractor.stream.VideoStream): Int {
             val c = v.codec?.lowercase().orEmpty()
+            val vp9 = c.startsWith("vp9") || c.startsWith("vp09")
             return when {
-                c.startsWith("avc") || c.isEmpty() && v.format == NpFormat.MPEG_4 -> 0
-                c.startsWith("vp9") || c.startsWith("vp09") -> 1
-                c.startsWith("av01") && com.vidgrab.app.core.common.DeviceCodecs.canDecodeAv1 -> 2
+                // Hardware VP9 first: same height at ~25-35% less bitrate means less buffering.
+                vp9 && com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9 -> 0
+                c.startsWith("avc") || c.isEmpty() && v.format == NpFormat.MPEG_4 -> 1
+                vp9 -> 2
+                c.startsWith("av01") && com.vidgrab.app.core.common.DeviceCodecs.canDecodeAv1 -> 3
                 else -> 9
             }
         }
-        val videoOnly = info.videoOnlyStreams.filter { it.isUrl && rank(it) < 9 }
-        val byHeight = linkedMapOf<Int, DownloadOption>()
-        muxed.forEach { v -> byHeight[v.height] = v.toOption(null, 0) }
-        if (bestAudio != null) {
-            videoOnly.groupBy { it.height }.forEach { (h, list) ->
-                if (h in byHeight) return@forEach
-                val v = list.sortedWith(compareBy({ rank(it) }, { -it.fps })).first()
-                byHeight[h] = v.toOption(bestAudio, bestAudio.size())
+        // Audio matched to the picture: a 360p video does not need the best ~128kbps track
+        // competing for a weak connection; higher heights keep the best.
+        fun audioFor(height: Int): AudioStream? {
+            if (m4a.isEmpty()) return bestAudio
+            val targetKbps = when {
+                height <= 360 -> 48
+                height <= 480 -> 70
+                else -> Int.MAX_VALUE
             }
+            return m4a.firstOrNull { it.averageBitrate >= targetKbps } ?: m4a.last()
         }
-        byHeight.values.sortedBy { it.height }.forEach { options += it }
+        val videoOnly = info.videoOnlyStreams.filter { it.isUrl && rank(it) < 9 }
+        // Keyed by height+muxed so a muxed 720p and a lighter VP9 720p can coexist;
+        // Auto playback picks between them, the download sheet shows both.
+        val byHeight = linkedMapOf<Pair<Int, Boolean>, DownloadOption>()
+        muxed.groupBy { it.height }.forEach { (h, list) ->
+            // Lightest frame rate first: 720p60 is roughly double the bitrate of 720p30.
+            val v = list.sortedWith(compareBy({ rank(it) }, { it.fps })).first()
+            byHeight[h to true] = v.toOption(null, 0)
+        }
+        videoOnly.groupBy { it.height }.forEach { (h, list) ->
+            val audio = audioFor(h) ?: return@forEach
+            val v = list.sortedWith(compareBy({ rank(it) }, { it.fps })).first()
+            byHeight[h to false] = v.toOption(audio, audio.size())
+        }
+        byHeight.values
+            .sortedWith(compareBy({ it.height }, { if (it.audioUrl == null) 0 else 1 }))
+            .forEach { options += it }
         return options
     }
 
@@ -294,6 +319,8 @@ class NewPipeMediaExtractor(
             sizeBytes = size(),
             audioSizeBytes = if (audio != null) audioSize else -1,
             height = res,
+            fps = fps,
+            codec = codec.orEmpty(),
             label = when {
                 res <= 240 -> "Low"
                 res >= 1080 -> "HD"
@@ -369,7 +396,9 @@ class NewPipeMediaExtractor(
         is StreamInfoItem -> MediaItem(
             url = url,
             title = name,
-            thumbnail = thumbnails.best(),
+            thumbnail = com.vidgrab.app.core.common.Urls.thumbnailOrFallback(
+                url, thumbnails.best(isShortFormContent), isShortFormContent,
+            ),
             uploader = uploaderName.orEmpty(),
             uploaderUrl = uploaderUrl,
             uploaderAvatar = uploaderAvatars.best(),
@@ -390,16 +419,19 @@ class NewPipeMediaExtractor(
         else -> null
     }
 
-    private fun List<Image>.best(): String? =
-        maxByOrNull { if (it.height > 0) it.height else it.estimatedResolutionLevel.ordinal * 100 }?.url?.let(::highQualityThumbnail)
+    private fun List<Image>.best(isShort: Boolean = false): String? =
+        maxByOrNull { if (it.height > 0) it.height else it.estimatedResolutionLevel.ordinal * 100 }
+            ?.url?.let { highQualityThumbnail(it, isShort) }
 
     /**
      * Music search (and some related feeds) hand back small album art variants: a 120px ytimg thumbnail or a
      * googleusercontent URL with =w120-h120. Ask for the large variant instead; the UI drops back to smaller sizes
      * when a video has no high-resolution frame.
      */
-    private fun highQualityThumbnail(url: String): String {
+    private fun highQualityThumbnail(url: String, isShort: Boolean = false): String {
         ytThumbnailVariant.find(url)?.let { match ->
+            // Many Shorts have no maxres frame (404); their vertical oar2 frame always exists.
+            if (isShort) return url.replaceRange(match.range, "/oar2.jpg")
             if (match.groupValues[1] == "maxresdefault") return url
             return url.replaceRange(match.range, "/maxresdefault.jpg")
         }

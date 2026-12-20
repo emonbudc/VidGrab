@@ -21,6 +21,8 @@ interface MediaRepository {
     suspend fun search(query: String, filter: SearchFilter, page: Any? = null): Page<MediaItem>
     suspend fun discover(page: Any? = null): Page<MediaItem>
     suspend fun details(url: String, forceRefresh: Boolean = false): VideoDetails
+    /** Warms the details cache for likely-next videos. Wi-Fi only; failures are silent. */
+    suspend fun prefetchDetails(urls: List<String>) = Unit
     /** Account-personalized related videos; null when signed out or unsupported. */
     suspend fun related(url: String): List<MediaItem>? = null
     suspend fun comments(url: String, page: Any? = null): Page<Comment>

@@ -479,9 +479,8 @@ private fun copyText(context: Context, label: String, text: String) {
 @Composable
 private fun PlayerLoading(thumbnail: String?) {
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        if (thumbnail != null) coil3.compose.AsyncImage(
-            thumbnail, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(), alpha = 0.55f,
+        if (thumbnail != null) com.vidgrab.app.core.ui.FallbackImage(
+            thumbnail, Modifier.fillMaxSize(), androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.55f,
         )
         com.vidgrab.app.core.playerui.PlayerSpinner()
     }

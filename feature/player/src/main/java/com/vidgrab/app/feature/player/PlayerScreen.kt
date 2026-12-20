@@ -129,7 +129,7 @@ fun PlayerScreen(onBack: () -> Unit, onPip: () -> Unit = {}) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(QtIcons.MusicNote, null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.primary)
-                    if (current.artwork != null) AsyncImage(current.artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    if (current.artwork != null) com.vidgrab.app.core.ui.FallbackImage(current.artwork, Modifier.fillMaxSize(), ContentScale.Crop)
                 }
             }
         }
@@ -209,7 +209,7 @@ fun PlayerScreen(onBack: () -> Unit, onPip: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                        if (item.artwork != null) AsyncImage(item.artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (item.artwork != null) com.vidgrab.app.core.ui.FallbackImage(item.artwork, Modifier.fillMaxSize(), ContentScale.Crop)
                     }
                     Text(
                         item.title, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -241,7 +241,7 @@ fun MiniPlayer(onExpand: () -> Unit, onPip: () -> Unit = {}, modifier: Modifier 
                     MediaVideoSurface(controller, Modifier.fillMaxSize())
                 } else {
                     Icon(QtIcons.MusicNote, null, tint = Color.White)
-                    if (current.artwork != null) AsyncImage(current.artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    if (current.artwork != null) com.vidgrab.app.core.ui.FallbackImage(current.artwork, Modifier.fillMaxSize(), ContentScale.Crop)
                 }
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

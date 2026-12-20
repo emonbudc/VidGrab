@@ -20,6 +20,8 @@ import com.vidgrab.app.core.model.MediaItem
 import com.vidgrab.app.core.model.PlaylistDetails
 import com.vidgrab.app.core.model.VideoDetails
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,10 +54,20 @@ class VideoViewModel(
      * stream, instead of buffering at a bitrate the network cannot sustain.
      */
     private var autoCap = 720
-    private var bufferingEpisodes = 0
     private var wasBuffering = false
     private var hasPlayed = false
     private var lastStepDownAtMs = 0L
+    private var rebufferMs = 0L
+    private var rebufferSinceMs = 0L
+    private var playedMs = 0L
+    private var lastTickMs = 0L
+    private var lastPositionMs = 0L
+    private var seekGraceUntilMs = 0L
+    private var steppedDownThisVideo = false
+
+    /** The in-flight details load; a newer tap cancels the older one so it can never play over it. */
+    private var loadJob: Job? = null
+    private var relatedJob: Job? = null
     /** Whether this video is in Watch later. One flow for the screen's lifetime, following the loaded URL. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val savedFlow: StateFlow<Boolean> = pageUrl.flatMapLatest { u -> if (u == null) flowOf(false) else savedVideos.isSaved(u) }
@@ -103,10 +115,28 @@ class VideoViewModel(
         if (this.url != url) {
             recoveryAttempt = 0
             recovering = false
-            autoCap = 720
-            bufferingEpisodes = 0
+            // Start at what the measured link can carry; a clean previous video earns one rung up.
+            val measured = PlaybackTuning.startCapForBandwidth(player.estimatedBitrateBps())
+            autoCap = if (!steppedDownThisVideo && playedMs > 60_000) {
+                PlaybackTuning.steppedUpHeight(autoCap) ?: autoCap
+            } else {
+                measured
+            }
             wasBuffering = false
             hasPlayed = false
+            rebufferMs = 0
+            rebufferSinceMs = 0
+            playedMs = 0
+            steppedDownThisVideo = false
+            // Opening a different video stops the old one's sound at once; extraction of the
+            // new one takes seconds and the old audio must not play over the loading page.
+            // The same video (mini-player return) keeps playing untouched.
+            val currentId = player.state.value.current?.id
+            val sameVideo = currentId != null &&
+                com.vidgrab.app.core.common.Urls.youtubeVideoId(currentId) != null &&
+                com.vidgrab.app.core.common.Urls.youtubeVideoId(currentId) ==
+                com.vidgrab.app.core.common.Urls.youtubeVideoId(url)
+            if (currentId != null && !sameVideo) player.pause()
         }
         this.url = url
         reload(force, resumeAt = null)
@@ -115,8 +145,15 @@ class VideoViewModel(
     private fun reload(force: Boolean, resumeAt: Long?) {
         val target = url ?: return
         _details.value = LoadState.Loading
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
             val r = loadCatching { media.details(target, force) }
+            // A newer tap superseded this load while it was extracting: never play over it.
+            if (url != target) return@launch
+            com.vidgrab.app.core.common.PlaybackCounters.recordExtraction(
+                System.currentTimeMillis() - startedAt,
+            )
             _details.value = r
             if (r is LoadState.Success) {
                 // The video's own URL, not the link it was opened from (youtu.be/…?si=…), so it matches what was saved.
@@ -129,13 +166,34 @@ class VideoViewModel(
                     play(r.data, audioOnly = false)
                 }
                 loadRelated(target)
+                prefetchRelated(r.data)
             }
+        }
+    }
+
+    /**
+     * Warms the details cache for the first related videos (Wi-Fi only, enforced in the
+     * repository) once playback is under way, so tapping next starts almost instantly
+     * without competing with the first segments.
+     */
+    private fun prefetchRelated(d: VideoDetails) {
+        val urls = d.related.filter { it.kind == ItemKind.VIDEO && !it.isLive }
+            .take(3).map { it.url }
+        if (urls.isEmpty()) return
+        viewModelScope.launch {
+            delay(6_000)
+            if (url == null) return@launch
+            media.prefetchDetails(urls)
         }
     }
 
     /** Replaces the anonymous related list once the signed-in account's recommendations arrive. */
     private fun loadRelated(target: String) {
-        viewModelScope.launch {
+        relatedJob?.cancel()
+        relatedJob = viewModelScope.launch {
+            // Let the first segments win the network; recommendations can wait a few seconds.
+            delay(4_000)
+            if (url != target) return@launch
             val related = try {
                 media.related(target)
             } catch (cancelled: CancellationException) {
@@ -184,17 +242,30 @@ class VideoViewModel(
     private fun trackBufferingForAutoQuality(state: com.vidgrab.app.core.media.PlaybackState) {
         val loaded = (_details.value as? LoadState.Success)?.data ?: return
         if (state.current?.id != "web:" + loaded.item.url || state.audioOnly) return
+        val now = System.currentTimeMillis()
+        if (lastTickMs > 0 && state.isPlaying) playedMs += (now - lastTickMs).coerceIn(0, 2_000)
+        lastTickMs = now
+        // A position jump means the user seeked; the buffering after it is not the network's fault.
+        if (kotlin.math.abs(state.positionMs - lastPositionMs) > 3_000 && hasPlayed) {
+            seekGraceUntilMs = now + 5_000
+        }
+        lastPositionMs = state.positionMs
         if (state.isPlaying) hasPlayed = true
-        val bufferingNow = state.isBuffering && state.error == null
-        if (bufferingNow && !wasBuffering && hasPlayed && _quality.value == AUTO) {
-            bufferingEpisodes++
-            val now = System.currentTimeMillis()
+        val bufferingNow = state.isBuffering && state.error == null && hasPlayed && now > seekGraceUntilMs
+        if (bufferingNow && !wasBuffering) {
+            rebufferSinceMs = now
+        } else if (!bufferingNow && wasBuffering && rebufferSinceMs > 0) {
+            rebufferMs += now - rebufferSinceMs
+            rebufferSinceMs = 0
             val nextCap = PlaybackTuning.steppedDownHeight(autoCap)
-            if (bufferingEpisodes >= PlaybackTuning.BUFFERING_EPISODES_BEFORE_STEP_DOWN &&
-                nextCap != null && now - lastStepDownAtMs > 30_000
+            if (_quality.value == AUTO && nextCap != null &&
+                PlaybackTuning.shouldStepDown(rebufferMs, playedMs) &&
+                now - lastStepDownAtMs > 30_000
             ) {
                 autoCap = nextCap
-                bufferingEpisodes = 0
+                steppedDownThisVideo = true
+                rebufferMs = 0
+                playedMs = 0
                 hasPlayed = false
                 lastStepDownAtMs = now
                 val speed = state.speed
@@ -244,17 +315,17 @@ class VideoViewModel(
 
     private fun play(d: VideoDetails, audioOnly: Boolean, at: Long = 0) {
         val item = d.item
+        val hardwareVp9 = com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9
         val chosen = _quality.value.removeSuffix("p").toIntOrNull()?.let { h ->
-            d.options.filter { it.kind == FormatKind.VIDEO && it.height == h && it.protocol == com.vidgrab.app.core.model.StreamProtocol.HTTP }
-                .maxByOrNull { if (it.audioUrl == null) 1 else 0 }
+            PlaybackTuning.chooseAutoOption(d.options, h, hardwareVp9)
+                ?.takeIf { it.height == h }
         }
-        // Auto: up to the current ceiling (720p, lower after repeated buffering) as video-only +
-        // separate audio; below the ceiling prefer the best available, else the muxed stream.
+        // Auto: lightest stream at the highest height the cap allows (VP9/muxed/low-fps
+        // first — see PlaybackTuning.chooseAutoOption); above-cap only when nothing fits.
         val hd = chosen
-            ?: d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height in 361..autoCap }.maxByOrNull { it.height }
-            ?: d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height <= autoCap }.maxByOrNull { it.height }
+            ?: PlaybackTuning.chooseAutoOption(d.options, autoCap, hardwareVp9)
             ?: if (autoCap >= 720) {
-                d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null }.maxByOrNull { it.height }
+                PlaybackTuning.chooseAutoOption(d.options, Int.MAX_VALUE, hardwareVp9)
             } else {
                 null
             }
@@ -301,7 +372,9 @@ class VideoViewModel(
     /** The quality the Auto choice is playing, e.g. "Auto (720p)". */
     fun autoLabel(): String {
         val d = (details.value as? LoadState.Success)?.data ?: return AUTO
-        val h = d.options.filter { it.kind == FormatKind.VIDEO && it.audioUrl != null && it.height in 361..autoCap }.maxOfOrNull { it.height }
+        val h = PlaybackTuning.chooseAutoOption(
+            d.options, autoCap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
+        )?.height
         return if (h != null) "$AUTO (${h}p)" else AUTO
     }
 

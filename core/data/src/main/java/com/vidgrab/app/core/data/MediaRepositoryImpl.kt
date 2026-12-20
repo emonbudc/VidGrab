@@ -19,6 +19,7 @@ internal class MediaRepositoryImpl(
     private val extractor: MediaExtractor,
     private val universal: UniversalExtractor? = null,
     private val accountFeed: AccountFeed? = null,
+    private val context: android.content.Context? = null,
 ) : MediaRepository {
     // Stream URLs expire after a few hours; keep details briefly so back/forward navigation is instant.
     private val detailsCache = LruCache<String, Pair<Long, VideoDetails>>(30)
@@ -56,7 +57,7 @@ internal class MediaRepositoryImpl(
 
     override suspend fun details(url: String, forceRefresh: Boolean): VideoDetails {
         val now = System.currentTimeMillis()
-        val cacheKey = "$url#${BrowserSession.sessionKey(url)}"
+        val cacheKey = "${com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)}#${BrowserSession.sessionKey(url)}"
         if (!forceRefresh) detailsCache.get(cacheKey)?.let { (at, d) -> if (now - at < CACHE_MS) return d }
         val details = try {
             val extracted = extractor.details(url)
@@ -75,6 +76,26 @@ internal class MediaRepositoryImpl(
         }
         return details.copy(related = details.related.distinctBy { i -> i.url })
             .also { detailsCache.put(cacheKey, now to it) }
+    }
+
+    override suspend fun prefetchDetails(urls: List<String>) {
+        if (!isOnWifi()) return
+        for (u in urls.take(3)) {
+            try {
+                details(u)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Prefetch is best-effort; a failure here must never surface.
+            }
+        }
+    }
+
+    private fun isOnWifi(): Boolean {
+        val cm = context?.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     override suspend fun related(url: String): List<MediaItem>? {
@@ -99,8 +120,9 @@ internal class MediaRepositoryImpl(
             item = MediaItem(
                 url = url,
                 title = title,
-                thumbnail = thumbnail,
+                thumbnail = com.vidgrab.app.core.common.Urls.thumbnailOrFallback(url, thumbnail),
                 durationSec = durationSec?.toLong() ?: -1,
+                isShort = com.vidgrab.app.core.common.Urls.isShortsUrl(url),
                 kind = ItemKind.VIDEO,
             ),
             description = "",

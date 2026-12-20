@@ -75,9 +75,22 @@ class PlayerController(
     private val context: Context,
     private val history: PlaybackHistoryRepository? = null,
     settingsRepo: SettingsRepository? = null,
+    analytics: com.vidgrab.app.core.analytics.Analytics? = null,
+    okHttpClient: okhttp3.OkHttpClient? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val engine = MediaEngine.get(context.applicationContext)
+    private val engine = MediaEngine.get(context.applicationContext, okHttpClient)
+
+    /** Measured link speed (bits/sec, 0 = unknown) for choosing a starting quality. */
+    fun estimatedBitrateBps(): Long = engine.estimatedBitrateBps()
+
+    init {
+        if (analytics != null) {
+            engine.onSessionMetrics = { summary ->
+                analytics.event(com.vidgrab.app.core.analytics.Events.PLAYBACK_SESSION, summary)
+            }
+        }
+    }
 
     /** Settings → Player, kept current for synchronous reads. */
     @Volatile var prefs = AppSettings()

@@ -204,7 +204,7 @@ fun VideoPlayerBox(
         // Until the first frame: the video's own thumbnail instead of a black box, faded out as the picture arrives.
         val poster = state.current?.artwork?.takeIf { !state.audioOnly && state.error == null }
         androidx.compose.animation.AnimatedVisibility(poster != null && state.videoWidth == 0, enter = fadeIn(tween(0)), exit = fadeOut(tween(300))) {
-            coil3.compose.AsyncImage(poster, null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            com.vidgrab.app.core.ui.FallbackImage(poster, Modifier.fillMaxSize(), androidx.compose.ui.layout.ContentScale.Fit)
         }
         if (!LocalPipMode.current) Box(Modifier.fillMaxSize().playerGestures(gestures))
         if ((state.isBuffering || (poster != null && state.videoWidth == 0 && state.error == null && !state.isPlaying)) && !(controlsVisible && overlayControls)) PlayerSpinner()
@@ -299,8 +299,8 @@ fun VideoPlayerBox(
 @Composable
 private fun FloatingPlaceholder(artwork: String?, modifier: Modifier) {
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
-        if (artwork != null) coil3.compose.AsyncImage(
-            artwork, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = 0.25f,
+        if (artwork != null) com.vidgrab.app.core.ui.FallbackImage(
+            artwork, Modifier.fillMaxSize(), androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.25f,
         )
         PlayerSpinner()
     }

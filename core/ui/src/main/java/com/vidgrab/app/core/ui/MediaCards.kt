@@ -43,14 +43,44 @@ import com.vidgrab.app.core.designsystem.pressable
 import com.vidgrab.app.core.model.ItemKind
 import com.vidgrab.app.core.model.MediaItem
 
+/**
+ * An image that steps down its fallback chain on error instead of going blank:
+ * oar2/maxres frames some videos don't have drop to hqdefault. Used by cards and posters alike.
+ */
+@Composable
+fun FallbackImage(
+    url: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alpha: Float = 1f,
+) {
+    var model by remember(url) { mutableStateOf(url) }
+    if (model.isNullOrBlank()) return
+    AsyncImage(
+        model = model,
+        contentDescription = null,
+        contentScale = contentScale,
+        alpha = alpha,
+        modifier = modifier,
+        onError = {
+            com.vidgrab.app.core.common.PlaybackCounters.thumbnailErrors.incrementAndGet()
+            com.vidgrab.app.core.common.Urls.thumbnailFallback(model)?.let { model = it }
+        },
+    )
+}
+
 @Composable
 fun Thumbnail(
     url: String?,
     modifier: Modifier = Modifier,
     corner: Int = 14,
+    /** The video's page URL: lets a missing thumbnail (old saved/history rows) be derived from the id. */
+    videoUrl: String? = null,
+    isShort: Boolean = false,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    var model by remember(url) { mutableStateOf(url) }
+    val resolved = com.vidgrab.app.core.common.Urls.thumbnailOrFallback(videoUrl, url, isShort)
+    var model by remember(resolved) { mutableStateOf(resolved) }
     val context = androidx.compose.ui.platform.LocalContext.current
     // Decode at card size, not the source's full resolution: full-size bitmaps for every row
     // were a visible scroll jank and memory cost on long lists.
@@ -66,24 +96,13 @@ fun Thumbnail(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
-            onError = { model = smallerThumbnail(model) ?: model },
+            onError = {
+            com.vidgrab.app.core.common.PlaybackCounters.thumbnailErrors.incrementAndGet()
+            com.vidgrab.app.core.common.Urls.thumbnailFallback(model)?.let { model = it }
+        },
         )
         overlay()
     }
-}
-
-/** Some videos have no high-resolution frame; step the CDN URL down instead of leaving the card blank. */
-private fun smallerThumbnail(url: String?): String? {
-    if (url == null) return null
-    if (url.contains("maxresdefault.jpg")) return url.replace("maxresdefault.jpg", "hqdefault.jpg")
-    var changed = false
-    val half = Regex("""([=][swh])(\d+)""").replace(url) { match ->
-        val size = match.groupValues[2].toIntOrNull()
-        if (size == null || size <= 480) return@replace match.value
-        changed = true
-        match.groupValues[1] + (size / 2)
-    }
-    return if (changed) half else null
 }
 
 /** Small dark chip in the corner of a thumbnail (duration, LIVE, count). */
@@ -157,7 +176,7 @@ fun DownloadIconButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 fun VideoFeedCard(item: MediaItem, onClick: () -> Unit, onDownload: () -> Unit, onChannel: (() -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().pressable(scaleDown = 0.995f, role = null, onClick = onClick)) {
-        Thumbnail(item.thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 9f), corner = 20) {
+        Thumbnail(item.thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 9f), corner = 20, videoUrl = item.url, isShort = item.isShort) {
             FeedDurationBadge(
                 text = when {
                     item.isLive -> "LIVE"
@@ -271,7 +290,7 @@ fun MediaRow(
         if (item.kind == ItemKind.CHANNEL) {
             Box(Modifier.width(132.dp), contentAlignment = Alignment.Center) { Avatar(item.thumbnail, 70) }
         } else {
-            Thumbnail(item.thumbnail, Modifier.width(132.dp).aspectRatio(16f / 9f), corner = 14) {
+            Thumbnail(item.thumbnail, Modifier.width(132.dp).aspectRatio(16f / 9f), corner = 14, videoUrl = item.url, isShort = item.isShort) {
                 if (item.kind == ItemKind.PLAYLIST) {
                     CornerLabel(if (item.streamCount >= 0) "${item.streamCount} videos" else "PLAYLIST")
                 } else {
@@ -299,7 +318,7 @@ fun MediaRow(
 @Composable
 fun MediaTile(item: MediaItem, onClick: () -> Unit, onDownload: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.width(160.dp).pressable(scaleDown = 0.97f, role = null, onClick = onClick)) {
-        Thumbnail(item.thumbnail, Modifier.fillMaxWidth().aspectRatio(1f), corner = 14) {
+        Thumbnail(item.thumbnail, Modifier.fillMaxWidth().aspectRatio(1f), corner = 14, videoUrl = item.url, isShort = item.isShort) {
             if (item.kind == ItemKind.PLAYLIST) CornerLabel(if (item.streamCount >= 0) "${item.streamCount} videos" else "PLAYLIST")
             else CornerLabel(Format.duration(item.durationSec))
             Box(

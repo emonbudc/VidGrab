@@ -18,6 +18,40 @@ class UrlsAndFormatTest {
     }
 
     @Test
+    fun youtubeThumbnails() {
+        // Shorts: vertical frame; regular videos: hqdefault. Never null for a YouTube video.
+        assertEquals(
+            "https://i.ytimg.com/vi/abcdefghijk/oar2.jpg",
+            Urls.youtubeThumbnail("https://youtube.com/shorts/abcdefghijk"),
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            Urls.youtubeThumbnail("https://youtu.be/dQw4w9WgXcQ"),
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi/abcdefghijk/oar2.jpg",
+            Urls.thumbnailOrFallback("https://youtube.com/shorts/abcdefghijk", null, isShort = true),
+        )
+        assertEquals("https://x/y.jpg", Urls.thumbnailOrFallback("https://youtube.com/shorts/abcdefghijk", "https://x/y.jpg"))
+        assertNull(Urls.youtubeThumbnail("https://example.com/video"))
+        // Fallback chain steps down to hqdefault, then stops.
+        assertEquals(
+            "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
+            Urls.thumbnailFallback("https://i.ytimg.com/vi/abcdefghijk/oar2.jpg"),
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
+            Urls.thumbnailFallback("https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg"),
+        )
+        assertNull(Urls.thumbnailFallback("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"))
+        // Every link form of one video shares a cache key.
+        assertEquals(
+            Urls.canonicalVideoKey("https://youtu.be/dQw4w9WgXcQ?si=x"),
+            Urls.canonicalVideoKey("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RD1"),
+        )
+    }
+
+    @Test
     fun extractsUrlFromSharedText() {
         assertEquals("https://fb.watch/abc/", Urls.extractUrl("Check this out! https://fb.watch/abc/"))
         assertEquals("https://vt.tiktok.com/ZS123/", Urls.extractUrl("https://vt.tiktok.com/ZS123/ Shared via TikTok"))

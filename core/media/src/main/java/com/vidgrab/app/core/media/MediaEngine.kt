@@ -26,6 +26,7 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
@@ -36,6 +37,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import com.vidgrab.app.core.common.BrowserSession
+import com.vidgrab.app.core.common.PlaybackCounters
 import com.vidgrab.app.core.model.SubtitleTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +73,10 @@ data class MediaSnapshot(
  * The video view can be attached and detached as screens come and go; playback (and audio) continues without one.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-class MediaEngine private constructor(private val context: Context) {
+class MediaEngine private constructor(
+    private val context: Context,
+    baseClient: OkHttpClient? = null,
+) {
     private val _snapshot = MutableStateFlow(MediaSnapshot())
     val snapshot: StateFlow<MediaSnapshot> = _snapshot.asStateFlow()
 
@@ -80,10 +85,83 @@ class MediaEngine private constructor(private val context: Context) {
     // One shared OkHttp client for playback: connection pooling and HTTP/2 mean the video and
     // audio streams (and the next video) reuse warm connections instead of paying a fresh
     // TCP+TLS handshake on every load, which was a large part of the start-up buffering.
-    private val okHttpClient = OkHttpClient.Builder()
+    // Derived from the extractor's client when available: newBuilder shares the connection
+    // pool, so connections warmed during extraction serve the first playback segment too.
+    private val okHttpClient = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    /** Measured link speed; feeds adaptive HLS/DASH and the Auto starting cap. */
+    private val bandwidthMeter: DefaultBandwidthMeter by lazy {
+        DefaultBandwidthMeter.Builder(context.applicationContext)
+            .setResetOnNetworkTypeChange(false)
+            .build()
+    }
+
+    /** Last measured bitrate (bits/sec), remembered across sessions; 0 = never measured. */
+    fun estimatedBitrateBps(): Long {
+        val live = runCatching { bandwidthMeter.bitrateEstimate }.getOrDefault(0L)
+        if (live > 0) return live
+        return context.getSharedPreferences(METRICS_PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_BPS, 0L)
+    }
+
+    // Per-session metrics (numbers only, no URL/title): folded into one summary on load/stop/end.
+    private var sessionLoadAtMs = 0L
+    private var sessionFirstFrameMs = -1L
+    private var sessionRebufferCount = 0
+    private var sessionRebufferMs = 0L
+    private var sessionRebufferSinceMs = 0L
+    private var sessionPlayedMs = 0L
+    private var sessionCacheBytes = 0L
+    private var sessionHeight = 0
+    private var seekInFlight = false
+
+    /** Coarse session summary for analytics; set by PlayerController. */
+    var onSessionMetrics: ((Map<String, Any?>) -> Unit)? = null
+
+    private fun finishSessionMetrics() {
+        if (sessionLoadAtMs == 0L) return
+        if (sessionRebufferSinceMs > 0) {
+            sessionRebufferMs += SystemClock.elapsedRealtime() - sessionRebufferSinceMs
+            sessionRebufferSinceMs = 0
+        }
+        val extractionMs = PlaybackCounters.consumeExtractionMs()
+        val thumbErrors = PlaybackCounters.consumeThumbnailErrors()
+        val summary = mapOf<String, Any?>(
+            "ttff_bucket" to PlaybackTuning.bucketMs(sessionFirstFrameMs),
+            "extraction_bucket" to PlaybackTuning.bucketMs(extractionMs),
+            "rebuffer_count" to sessionRebufferCount,
+            "rebuffer_bucket" to PlaybackTuning.bucketMs(sessionRebufferMs),
+            "played_bucket" to PlaybackTuning.bucketMs(sessionPlayedMs),
+            "cache_hit" to (sessionCacheBytes > 0),
+            "height" to sessionHeight,
+            "thumb_errors" to thumbErrors,
+        )
+        Log.i(TAG, "playback_session $summary")
+        runCatching { onSessionMetrics?.invoke(summary) }
+        // Remember the measured link speed so the next video starts at a sane quality.
+        val bps = runCatching { bandwidthMeter.bitrateEstimate }.getOrDefault(0L)
+        if (bps > 0) {
+            context.getSharedPreferences(METRICS_PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_LAST_BPS, bps).apply()
+        }
+        sessionLoadAtMs = 0
+    }
+
+    private fun beginSessionMetrics() {
+        finishSessionMetrics()
+        sessionLoadAtMs = SystemClock.elapsedRealtime()
+        sessionFirstFrameMs = -1
+        sessionRebufferCount = 0
+        sessionRebufferMs = 0
+        sessionRebufferSinceMs = 0
+        sessionPlayedMs = 0
+        sessionCacheBytes = 0
+        sessionHeight = 0
+        seekInFlight = false
+    }
 
     /**
      * On-disk playback cache. Rewatching, seeking back, or reopening a video serves bytes from
@@ -142,6 +220,12 @@ class MediaEngine private constructor(private val context: Context) {
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setEventListener(object : CacheDataSource.EventListener {
+                override fun onCacheBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                    sessionCacheBytes += cachedBytesRead
+                }
+                override fun onCacheIgnored(reason: Int) = Unit
+            })
     }
 
     private var player: ExoPlayer? = null
@@ -178,7 +262,26 @@ class MediaEngine private constructor(private val context: Context) {
     }
 
     private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            if (sessionLoadAtMs > 0 && sessionFirstFrameMs < 0) {
+                sessionFirstFrameMs = SystemClock.elapsedRealtime() - sessionLoadAtMs
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // Rebuffer accounting: stalls after the first frame, excluding seeks the user asked for.
+            val now = SystemClock.elapsedRealtime()
+            if (playbackState == Player.STATE_BUFFERING && sessionFirstFrameMs >= 0 && !seekInFlight) {
+                if (sessionRebufferSinceMs == 0L) {
+                    sessionRebufferSinceMs = now
+                    sessionRebufferCount++
+                }
+            } else if (sessionRebufferSinceMs > 0) {
+                sessionRebufferMs += now - sessionRebufferSinceMs
+                sessionRebufferSinceMs = 0
+            }
+            if (playbackState == Player.STATE_READY) seekInFlight = false
+            if (playbackState == Player.STATE_ENDED) finishSessionMetrics()
             val p = player ?: return
             val cur = _snapshot.value
             _snapshot.value = when (playbackState) {
@@ -226,6 +329,7 @@ class MediaEngine private constructor(private val context: Context) {
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width <= 0 || videoSize.height <= 0) return
+            sessionHeight = minOf(videoSize.width, videoSize.height)
             val turned = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
             _snapshot.value = _snapshot.value.copy(
                 videoWidth = if (turned) videoSize.height else videoSize.width,
@@ -262,6 +366,7 @@ class MediaEngine private constructor(private val context: Context) {
     }
 
     private fun load(item: PlayItem, startMs: Long, speed: Float, audioOnly: Boolean) {
+        beginSessionMetrics()
         val p = ensurePlayer()
         this.audioOnly = audioOnly
         currentItem = item
@@ -306,6 +411,7 @@ class MediaEngine private constructor(private val context: Context) {
     }
 
     fun stop() {
+        finishSessionMetrics()
         player?.stop()
         player?.clearMediaItems()
         currentItem = null
@@ -316,6 +422,7 @@ class MediaEngine private constructor(private val context: Context) {
     }
 
     fun seekTo(ms: Long) {
+        seekInFlight = true
         val p = player ?: return
         val target = ms.coerceAtLeast(0)
         p.seekTo(target)
@@ -438,6 +545,7 @@ class MediaEngine private constructor(private val context: Context) {
         val p = ExoPlayer.Builder(context.applicationContext)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
+            .setBandwidthMeter(bandwidthMeter)
             .build()
         p.addListener(listener)
         p.volume = volume
@@ -538,6 +646,7 @@ class MediaEngine private constructor(private val context: Context) {
             )
             return
         }
+        if (p.isPlaying) sessionPlayedMs += 500
         _snapshot.value = cur.copy(
             isPlaying = p.isPlaying,
             isBuffering = p.playbackState == Player.STATE_BUFFERING,
@@ -562,14 +671,16 @@ class MediaEngine private constructor(private val context: Context) {
 
     companion object {
         private const val TAG = "MediaEngine"
+        private const val METRICS_PREFS = "playback_metrics"
+        private const val KEY_LAST_BPS = "last_bps"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
 
         @Volatile
         private var instance: MediaEngine? = null
 
-        fun get(context: Context): MediaEngine =
+        fun get(context: Context, baseClient: OkHttpClient? = null): MediaEngine =
             instance ?: synchronized(this) {
-                instance ?: MediaEngine(context.applicationContext).also { instance = it }
+                instance ?: MediaEngine(context.applicationContext, baseClient).also { instance = it }
             }
     }
 }

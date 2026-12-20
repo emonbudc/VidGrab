@@ -439,7 +439,7 @@ private fun parseVideoRenderer(obj: JsonObject): MediaItem? {
     return MediaItem(
         url = videoUrl(id, short),
         title = title,
-        thumbnail = bestThumbnail(obj["thumbnail"]) ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+        thumbnail = bestThumbnail(obj["thumbnail"]) ?: com.vidgrab.app.core.common.Urls.youtubeThumbnail(videoUrl(id, short), short),
         uploader = textOf(owner).orEmpty(),
         uploaderUrl = channelUrl(owner),
         uploaderAvatar = obj.obj("channelThumbnailSupportedRenderers")
@@ -485,7 +485,7 @@ private fun parseLockup(obj: JsonObject): MediaItem? {
     return MediaItem(
         url = videoUrl(id, short),
         title = title,
-        thumbnail = bestThumbnail(image) ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+        thumbnail = bestThumbnail(image) ?: com.vidgrab.app.core.common.Urls.youtubeThumbnail(videoUrl(id, short), short),
         uploader = uploader,
         uploaderUrl = channelUrl(meta.obj("image")) ?: findChannelUrl(meta) ?: findChannelUrl(obj),
         uploaderAvatar = avatar,
@@ -504,7 +504,7 @@ private fun parseReel(obj: JsonObject): MediaItem? {
     return MediaItem(
         url = "$ORIGIN/shorts/$id",
         title = title,
-        thumbnail = bestThumbnail(obj["thumbnail"]),
+        thumbnail = bestThumbnail(obj["thumbnail"]) ?: "https://i.ytimg.com/vi/$id/oar2.jpg",
         uploader = textOf(obj.obj("ownerText")).orEmpty(),
         uploaderUrl = channelUrl(obj.obj("ownerText")),
         durationSec = parseDuration(textOf(obj["lengthText"])),
@@ -524,6 +524,7 @@ private fun parseShortsLockup(obj: JsonObject): MediaItem? {
         ?: return null
     val thumb = obj["thumbnail"]?.let(::bestThumbnail)
         ?: obj.obj("thumbnailViewModel")?.obj("image")?.let(::bestThumbnail)
+        ?: "https://i.ytimg.com/vi/$id/oar2.jpg"
     return MediaItem(
         url = "$ORIGIN/shorts/$id",
         title = title,

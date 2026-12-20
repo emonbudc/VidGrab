@@ -21,6 +21,8 @@ object Events {
     const val SHARE_TO_DOWNLOAD = "share_to_download"
     const val SEARCH = "search"
     const val THEME_CHANGED = "theme_changed"
+    /** Coarse per-video playback summary (buckets/counts only, no URLs or titles). */
+    const val PLAYBACK_SESSION = "playback_session"
 }
 
 /** Used when Firebase isn't configured (e.g. a contributor's fork without google-services.json). */
