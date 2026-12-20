@@ -78,10 +78,12 @@ internal class RecommendationRepositoryImpl(
         if (topic == null && feed != null && (page == null || feed.owns(page))) {
             if (feed.isAvailable) {
                 val accountPage = runCatching { feed.home(page) }.getOrNull()
-                if (accountPage != null &&
-                    (accountPage.items.isNotEmpty() || page != null || accountPage.nextPage != null)
-                ) {
+                if (accountPage != null && (accountPage.items.isNotEmpty() || accountPage.nextPage != null)) {
                     return accountPage.copy(items = accountPage.items.filterNot { it.url in exclude })
+                }
+                if (accountPage != null && page != null) {
+                    // Account feed exhausted: keep scrolling with discovery instead of ending.
+                    return fallback(null, null, exclude)
                 }
             }
             if (page != null) return Page(emptyList(), null)
@@ -227,8 +229,9 @@ internal class RecommendationRepositoryImpl(
             }
         }
         cursor.pool.removeAll(picked.toSet())
-        val hasMore = cursor.pool.isNotEmpty() || cursor.sources.any { !it.exhausted }
-        return Page(picked.map { it.item }, if (hasMore) cursor else null)
+        // Always hand the cursor back: when sources and pool run dry the next call
+        // transitions to the discovery fallback, so the feed scrolls on.
+        return Page(picked.map { it.item }, cursor)
     }
 
     private suspend fun fallback(page: Any?, topic: RecommendationTopic?, exclude: Set<String>): Page<MediaItem> {

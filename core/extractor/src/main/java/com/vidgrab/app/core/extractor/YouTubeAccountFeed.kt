@@ -29,6 +29,8 @@ internal data class YouTubeFeedCursor(val continuation: String)
 
 internal data class YouTubeSearchCursor(val continuation: String)
 
+internal data class YouTubeRelatedCursor(val continuation: String)
+
 internal data class YouTubeFeedConfig(
     val apiKey: String,
     val clientVersion: String,
@@ -68,15 +70,20 @@ class YouTubeAccountFeed(
         parseYouTubeHome(execute(apiRequest(BROWSE_URL, config, payload), "YouTube home feed"))
     }
 
-    override suspend fun related(url: String): List<MediaItem>? = withContext(Dispatchers.IO) {
+    override suspend fun related(url: String): List<MediaItem>? =
+        relatedPage(url, null)?.items?.takeIf { it.isNotEmpty() }
+
+    override suspend fun relatedPage(url: String, page: Any?): Page<MediaItem>? = withContext(Dispatchers.IO) {
         val videoId = Urls.youtubeVideoId(url) ?: return@withContext null
         if (!isAvailable) return@withContext null
+        val cursor = page as? YouTubeRelatedCursor
+        if (page != null && cursor == null) return@withContext null
         val config = config()
         val payload = buildJsonObject {
             put("context", context(config))
-            put("videoId", videoId)
+            if (cursor != null) put("continuation", cursor.continuation) else put("videoId", videoId)
         }
-        parseYouTubeRelated(execute(apiRequest(NEXT_URL, config, payload), "YouTube related videos"), videoId)
+        parseYouTubeRelatedPage(execute(apiRequest(NEXT_URL, config, payload), "YouTube related videos"), videoId)
     }
 
     override suspend fun search(query: String, filter: SearchFilter, page: Any?): Page<MediaItem>? =
@@ -301,27 +308,55 @@ internal fun parseYouTubeSearch(root: JsonElement, filter: SearchFilter): Page<M
 }
 
 internal fun parseYouTubeRelated(jsonText: String, videoId: String): List<MediaItem> =
-    runCatching { Json.parseToJsonElement(jsonText) }.getOrNull()?.let { parseYouTubeRelated(it, videoId) }
-        ?: emptyList()
+    parseYouTubeRelatedPage(jsonText, videoId).items
 
-internal fun parseYouTubeRelated(root: JsonElement, videoId: String): List<MediaItem> {
+internal fun parseYouTubeRelated(root: JsonElement, videoId: String): List<MediaItem> =
+    parseYouTubeRelatedPage(root, videoId).items
+
+internal fun parseYouTubeRelatedPage(jsonText: String, videoId: String): Page<MediaItem> =
+    runCatching { Json.parseToJsonElement(jsonText) }.getOrNull()
+        ?.let { parseYouTubeRelatedPage(it, videoId) } ?: Page(emptyList(), null)
+
+/**
+ * Related videos with their continuation. The first page nests results under
+ * twoColumnWatchNextResults; continuation pages arrive as appendContinuationItemsAction.
+ * Either way the trailing continuation item carries the next page's token.
+ */
+internal fun parseYouTubeRelatedPage(root: JsonElement, videoId: String): Page<MediaItem> {
     val items = LinkedHashMap<String, MediaItem>()
-    val results = (root as? JsonObject)
+    fun take(results: JsonArray?) {
+        results?.asObjects()?.forEach { result ->
+            val item = when {
+                result["compactVideoRenderer"] is JsonObject -> parseVideoRenderer(result.obj("compactVideoRenderer")!!)
+                result["videoRenderer"] is JsonObject -> parseVideoRenderer(result.obj("videoRenderer")!!)
+                result["lockupViewModel"] is JsonObject -> parseLockup(result.obj("lockupViewModel")!!)
+                else -> null
+            }
+            if (item != null && item.kind == ItemKind.VIDEO && Urls.youtubeVideoId(item.url) != videoId) {
+                items.putIfAbsent(item.url, item)
+            }
+        }
+    }
+    val firstPage = (root as? JsonObject)
         ?.obj("contents")
         ?.obj("twoColumnWatchNextResults")
         ?.obj("secondaryResults")
         ?.obj("secondaryResults")
         ?.arr("results")
-    results?.asObjects()?.forEach { result ->
-        val item = when {
-            result["compactVideoRenderer"] is JsonObject -> parseVideoRenderer(result.obj("compactVideoRenderer")!!)
-            result["videoRenderer"] is JsonObject -> parseVideoRenderer(result.obj("videoRenderer")!!)
-            result["lockupViewModel"] is JsonObject -> parseLockup(result.obj("lockupViewModel")!!)
-            else -> null
+    take(firstPage)
+    if (items.isEmpty()) {
+        // Continuation response: walk to every appendContinuationItemsAction list.
+        fun scan(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    element.obj("appendContinuationItemsAction")?.arr("continuationItems")?.let(::take)
+                    element.values.forEach(::scan)
+                }
+                is JsonArray -> element.forEach(::scan)
+                else -> Unit
+            }
         }
-        if (item != null && item.kind == ItemKind.VIDEO && Urls.youtubeVideoId(item.url) != videoId) {
-            items.putIfAbsent(item.url, item)
-        }
+        scan(root)
     }
     if (items.isEmpty()) {
         parseYouTubeHome(root).items.forEach { item ->
@@ -330,7 +365,8 @@ internal fun parseYouTubeRelated(root: JsonElement, videoId: String): List<Media
             }
         }
     }
-    return items.values.toList()
+    val continuation = findContinuation(root)
+    return Page(items.values.toList(), continuation?.let(::YouTubeRelatedCursor))
 }
 
 private fun MediaItem.matches(filter: SearchFilter): Boolean = when (filter) {

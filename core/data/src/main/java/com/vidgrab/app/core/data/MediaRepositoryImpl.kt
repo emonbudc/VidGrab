@@ -223,6 +223,71 @@ internal class MediaRepositoryImpl(
         return feed.related(url)?.takeIf { it.isNotEmpty() }
     }
 
+    override suspend fun relatedPage(url: String, page: Any?): Page<MediaItem>? {
+        val feed = accountFeed ?: return null
+        if (!feed.isAvailable || !BrowserSession.isYouTubeHost(url)) return null
+        return feed.relatedPage(url, page)
+    }
+
+    private class RelatedCursor(
+        var accountPage: Any? = null,
+        var accountDone: Boolean = false,
+        val seedQueue: ArrayDeque<String> = ArrayDeque(),
+        val seen: MutableSet<String> = mutableSetOf(),
+    )
+
+    override suspend fun relatedMore(url: String, page: Any?, seeds: List<String>): Page<MediaItem> {
+        val cursor = page as? RelatedCursor ?: RelatedCursor(accountPage = page).also { c ->
+            c.seen += com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)
+            seeds.forEach { seed ->
+                if (c.seen.add(com.vidgrab.app.core.common.Urls.canonicalVideoKey(seed))) {
+                    c.seedQueue.addLast(seed)
+                }
+            }
+        }
+        val out = mutableListOf<MediaItem>()
+        fun take(items: List<MediaItem>) {
+            items.filter { it.kind == ItemKind.VIDEO && !it.isLive }.forEach { item ->
+                if (cursor.seen.add(com.vidgrab.app.core.common.Urls.canonicalVideoKey(item.url))) {
+                    out += item
+                    if (cursor.seedQueue.size < 60) cursor.seedQueue.addLast(item.url)
+                }
+            }
+        }
+        var attempts = 0
+        while (out.size < RELATED_PAGE_MIN && attempts < 4) {
+            attempts++
+            if (!cursor.accountDone) {
+                val accountPage = try {
+                    relatedPage(url, cursor.accountPage)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                }
+                if (accountPage == null) {
+                    cursor.accountDone = true
+                } else {
+                    take(accountPage.items)
+                    cursor.accountPage = accountPage.nextPage
+                    if (accountPage.nextPage == null) cursor.accountDone = true
+                    continue
+                }
+            }
+            val seed = cursor.seedQueue.removeFirstOrNull() ?: break
+            val seedDetails = try {
+                details(seed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            take(seedDetails.related)
+        }
+        val more = !cursor.accountDone || cursor.seedQueue.isNotEmpty()
+        return Page(out, if (more) cursor else null)
+    }
+
     private fun VideoDetails.hasPlayableStream(): Boolean =
         playbackUrl != null || hlsUrl != null || dashUrl != null || audioPlaybackUrl != null ||
             options.any { it.url.isNotBlank() }
@@ -266,6 +331,7 @@ internal class MediaRepositoryImpl(
     private companion object {
         const val CACHE_MS = 30 * 60 * 1000L
         const val SHORTS_PAGE_MIN = 10
+        const val RELATED_PAGE_MIN = 10
         val SHORTS_QUERIES = listOf("#shorts", "funny shorts", "viral shorts", "bangla shorts")
     }
 }

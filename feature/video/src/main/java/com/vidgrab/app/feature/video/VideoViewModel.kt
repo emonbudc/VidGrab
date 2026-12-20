@@ -41,6 +41,18 @@ class VideoViewModel(
 ) : ViewModel() {
     private val _details = MutableStateFlow<LoadState<VideoDetails>>(LoadState.Loading)
     val details: StateFlow<LoadState<VideoDetails>> = _details
+
+    /** Related videos beyond the first page, appended as the user scrolls (unlimited). */
+    data class RelatedMore(
+        val items: List<MediaItem> = emptyList(),
+        val loading: Boolean = false,
+        val hasMore: Boolean = true,
+    )
+
+    private val _relatedMore = MutableStateFlow(RelatedMore())
+    val relatedMore: StateFlow<RelatedMore> = _relatedMore
+    private var relatedCursor: Any? = null
+    private var relatedMoreJob: Job? = null
     private var url: String? = null
     private val pageUrl = MutableStateFlow<String?>(null)
 
@@ -144,6 +156,9 @@ class VideoViewModel(
             com.vidgrab.app.core.common.PlaybackCounters.markSwitchStart()
             prefetchJob?.cancel()
             prefetchedUrls.clear()
+            relatedMoreJob?.cancel()
+            relatedCursor = null
+            _relatedMore.value = RelatedMore()
         }
         this.url = url
         reload(force, resumeAt = null)
@@ -252,19 +267,55 @@ class VideoViewModel(
             // Let the first segments win the network; recommendations can wait a few seconds.
             delay(4_000)
             if (url != target) return@launch
-            val related = try {
-                media.related(target)
+            val page = try {
+                media.relatedPage(target)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 null
             }
+            val related = page?.items
             if (related.isNullOrEmpty() || url != target) return@launch
+            relatedCursor = page.nextPage
             val data = (_details.value as? LoadState.Success)?.data ?: return@launch
             val distinct = related.distinctBy { i -> i.url }
             _details.value = LoadState.Success(data.copy(related = distinct))
             // The account list may name a different up-next; fetch its extraction now too.
             prefetchUrls(distinct, data.item.url)
+        }
+    }
+
+    /** Appends the next related page; called as the list nears its end. Never just ends. */
+    fun loadMoreRelated() {
+        val target = url ?: return
+        val state = _relatedMore.value
+        if (state.loading || !state.hasMore) return
+        val data = (_details.value as? LoadState.Success)?.data ?: return
+        _relatedMore.update { it.copy(loading = true) }
+        relatedMoreJob = viewModelScope.launch {
+            val seeds = (data.related + state.items).map { it.url }
+            val page = try {
+                media.relatedMore(target, relatedCursor, seeds)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            if (url != target) return@launch
+            if (page == null) {
+                _relatedMore.update { it.copy(loading = false) }
+                return@launch
+            }
+            relatedCursor = page.nextPage
+            val known = seeds.toSet()
+            val fresh = page.items.filter { it.url !in known }
+            _relatedMore.update {
+                it.copy(
+                    items = (it.items + fresh).distinctBy { i -> i.url },
+                    loading = false,
+                    hasMore = page.nextPage != null,
+                )
+            }
         }
     }
 
@@ -491,6 +542,40 @@ class ListPageViewModel(private val media: MediaRepository) : ViewModel() {
                 else media.playlist(url).let { p: PlaylistDetails -> ListPageUi(p.item, null, null, p.videos.items, false, next = p.videos.nextPage) }
             }.onSuccess { _ui.value = it }
                 .onFailure { e -> _ui.value = ListPageUi(loading = false, error = FriendlyError.message(e, "Couldn't load this list. Please try again.")) }
+        }
+    }
+
+    /** Appends the next related page; called as the list nears its end. Never just ends. */
+    fun loadMoreRelated() {
+        val target = url ?: return
+        val state = _relatedMore.value
+        if (state.loading || !state.hasMore) return
+        val data = (_details.value as? LoadState.Success)?.data ?: return
+        _relatedMore.update { it.copy(loading = true) }
+        relatedMoreJob = viewModelScope.launch {
+            val seeds = (data.related + state.items).map { it.url }
+            val page = try {
+                media.relatedMore(target, relatedCursor, seeds)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            if (url != target) return@launch
+            if (page == null) {
+                _relatedMore.update { it.copy(loading = false) }
+                return@launch
+            }
+            relatedCursor = page.nextPage
+            val known = seeds.toSet()
+            val fresh = page.items.filter { it.url !in known }
+            _relatedMore.update {
+                it.copy(
+                    items = (it.items + fresh).distinctBy { i -> i.url },
+                    loading = false,
+                    hasMore = page.nextPage != null,
+                )
+            }
         }
     }
 

@@ -15,6 +15,9 @@ interface AccountFeed {
     /** Related videos for [url], or null when the account feed does not handle this page. */
     suspend fun related(url: String): List<MediaItem>? = null
 
+    /** One page of related videos with a continuation cursor, for unlimited scrolling. */
+    suspend fun relatedPage(url: String, page: Any? = null): Page<MediaItem>? = null
+
     /** Search results personalized for the signed-in account, or null to use the extractor instead. */
     suspend fun search(query: String, filter: SearchFilter, page: Any? = null): Page<MediaItem>? = null
 

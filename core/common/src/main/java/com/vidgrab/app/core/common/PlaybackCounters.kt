@@ -1,6 +1,5 @@
 package com.vidgrab.app.core.common
 
-import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -29,13 +28,13 @@ object PlaybackCounters {
 
     /** Call the moment the user (or autoplay) switches to another video. */
     fun markSwitchStart() {
-        switchStartedAtMs.set(SystemClock.elapsedRealtime())
+        switchStartedAtMs.set(System.nanoTime() / 1_000_000)
     }
 
     /** Called by the player on the first rendered frame after a switch. */
     fun recordFirstFrameAfterSwitch() {
         val started = switchStartedAtMs.getAndSet(0)
-        if (started > 0) switchGapMs.set(SystemClock.elapsedRealtime() - started)
+        if (started > 0) switchGapMs.set(System.nanoTime() / 1_000_000 - started)
     }
 
     fun consumeSwitchGapMs(): Long = switchGapMs.getAndSet(-1)

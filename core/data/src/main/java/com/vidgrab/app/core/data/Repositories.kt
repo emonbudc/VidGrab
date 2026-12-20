@@ -37,6 +37,15 @@ interface MediaRepository {
     suspend fun shorts(page: Any? = null): Page<MediaItem> = Page(emptyList(), null)
     /** Account-personalized related videos; null when signed out or unsupported. */
     suspend fun related(url: String): List<MediaItem>? = null
+    /** First/next page of account related videos with continuation; null when signed out. */
+    suspend fun relatedPage(url: String, page: Any? = null): Page<MediaItem>? = null
+    /**
+     * More related videos for unlimited scrolling: account continuation first, then
+     * seed expansion (related-of-related from [seeds]) so the list never just ends.
+     * [page] is the opaque cursor from the previous call; seeds seed the first call.
+     */
+    suspend fun relatedMore(url: String, page: Any?, seeds: List<String>): Page<MediaItem> =
+        Page(emptyList(), null)
     suspend fun comments(url: String, page: Any? = null): Page<Comment>
     suspend fun channel(url: String, page: Any? = null): ChannelDetails
     suspend fun playlist(url: String, page: Any? = null): PlaylistDetails

@@ -125,11 +125,24 @@ class HomeViewModel(
         val request = feedRequest
         _feed.update { it.copy(loadingMore = true) }
         viewModelScope.launch {
-            runCatching { pageFor(requested, s.nextPage) }
-                .onSuccess { p ->
+            runCatching {
+                // A page can arrive all duplicates/shorts; keep pulling until new
+                // items land or the source ends, so scrolling never stalls.
+                var cursor: Any? = s.nextPage
+                var fresh: List<MediaItem> = emptyList()
+                var rounds = 0
+                while (fresh.isEmpty() && cursor != null && rounds++ < 6) {
+                    val p = pageFor(requested, cursor)
+                    cursor = p.nextPage
+                    val known = _feed.value.items.mapTo(mutableSetOf()) { it.url }
+                    fresh = p.items.filter { it.url !in known }
+                }
+                fresh to cursor
+            }
+                .onSuccess { (fresh, cursor) ->
                     if (request != feedRequest || requested != _category.value) return@onSuccess
-                    rememberServed(p.items.map { it.url })
-                    _feed.update { it.copy(items = (it.items + p.items).distinctBy { i -> i.url }, nextPage = p.nextPage, loadingMore = false) }
+                    rememberServed(fresh.map { it.url })
+                    _feed.update { it.copy(items = (it.items + fresh).distinctBy { i -> i.url }, nextPage = cursor, loadingMore = false) }
                 }
                 .onFailure {
                     if (request != feedRequest || requested != _category.value) return@onFailure

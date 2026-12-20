@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +35,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -76,6 +78,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import com.vidgrab.app.core.ui.MediaRow
+import com.vidgrab.app.core.ui.OnNearEnd
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -105,6 +108,9 @@ fun VideoScreen(
     FullscreenEffect(fullscreen && !LocalPipMode.current)
     BackHandler(fullscreen) { fullscreen = false }
     val saved by vm.savedFlow.collectAsStateWithLifecycle()
+    val relatedMore by vm.relatedMore.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    listState.OnNearEnd(buffer = 5) { vm.loadMoreRelated() }
     val showUndo = com.vidgrab.app.core.ui.rememberUndoSnackbar()
     // The page's video may already be playing (the mini player sent it back here): draw it at once, details or not.
     val pageItemId = (details as? LoadState.Success)?.data?.item?.let { "web:" + it.url } ?: "web:$url"
@@ -166,7 +172,11 @@ fun VideoScreen(
                 is LoadState.Error -> ErrorBox(d.message, vm::retry, Modifier.fillMaxWidth().weight(1f))
                 is LoadState.Success -> {
                     val v = d.data
-                    LazyColumn(Modifier.weight(1f), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        state = listState,
+                        contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+                    ) {
                         item {
                             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp).clickable { showAbout = true }) {
                                 Text(v.item.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -229,6 +239,19 @@ fun VideoScreen(
                         item { SectionHeader("Up next") }
                         items(v.related, key = { it.url }) { r ->
                             MediaRow(r, onClick = { onOpen(r) }, onDownload = { sheet.open(r) })
+                        }
+                        items(relatedMore.items, key = { "more:" + it.url }) { r ->
+                            MediaRow(r, onClick = { onOpen(r) }, onDownload = { sheet.open(r) })
+                        }
+                        if (relatedMore.loading) {
+                            item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(Modifier.size(28.dp))
+                                }
+                            }
                         }
                     }
                     if (showAbout) AboutSheet(v, vm, onDismiss = { showAbout = false }, onChannel = onChannel)
@@ -361,6 +384,9 @@ private fun VideoActions(
 private fun AboutSheet(v: VideoDetails, vm: VideoViewModel, onDismiss: () -> Unit, onChannel: (String) -> Unit) {
     val context = LocalContext.current
     val saved by vm.savedFlow.collectAsStateWithLifecycle()
+    val relatedMore by vm.relatedMore.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    listState.OnNearEnd(buffer = 5) { vm.loadMoreRelated() }
     val showUndo = com.vidgrab.app.core.ui.rememberUndoSnackbar()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
