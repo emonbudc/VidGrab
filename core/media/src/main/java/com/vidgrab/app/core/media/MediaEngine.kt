@@ -40,6 +40,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import com.vidgrab.app.core.common.BrowserSession
 import com.vidgrab.app.core.common.PlaybackCounters
+import com.vidgrab.app.core.common.PlaybackTiming
 import com.vidgrab.app.core.model.SubtitleTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -232,6 +233,7 @@ class MediaEngine private constructor(
             "recovery_success" to loading.recoverySuccess,
             "recovery_failure" to loading.recoveryFailure,
         )
+        PlaybackTiming.rebuffer(sessionRebufferCount, sessionRebufferMs)
         Log.i(TAG, "playback_session $summary")
         runCatching { onSessionMetrics?.invoke(summary) }
         // Remember the measured link speed so the next video starts at a sane quality.
@@ -245,6 +247,7 @@ class MediaEngine private constructor(
 
     private fun beginSessionMetrics() {
         finishSessionMetrics()
+        PlaybackTiming.playerLoad()
         sessionLoadAtMs = SystemClock.elapsedRealtime()
         sessionFirstFrameMs = -1
         sessionRebufferCount = 0
@@ -360,6 +363,7 @@ class MediaEngine private constructor(
                 sessionFirstFrameMs = SystemClock.elapsedRealtime() - sessionLoadAtMs
             }
             PlaybackCounters.recordFirstFrameAfterSwitch()
+            PlaybackTiming.firstFrame(player?.videoSize?.let { minOf(it.width, it.height) } ?: sessionHeight)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -398,6 +402,7 @@ class MediaEngine private constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) PlaybackTiming.playing()
             val p = player ?: return
             _snapshot.value = _snapshot.value.copy(
                 isPlaying = isPlaying,

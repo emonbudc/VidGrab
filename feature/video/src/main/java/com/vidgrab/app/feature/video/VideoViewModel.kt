@@ -166,6 +166,7 @@ class VideoViewModel(
             if (currentId != null && !sameVideo) player.pause()
             // A switch starts now (tap/autoplay/next); first frame of the new video ends the gap.
             com.vidgrab.app.core.common.PlaybackCounters.markSwitchStart()
+            com.vidgrab.app.core.common.PlaybackTiming.begin(if (media.isOnWifi()) "wifi" else "mobile")
             prefetchJob?.cancel()
             prefetchedUrls.clear()
             relatedMoreJob?.cancel()
@@ -187,8 +188,10 @@ class VideoViewModel(
             val r = loadCatching { media.details(target, force, hedge = true) }
             // A newer tap superseded this load while it was extracting: never play over it.
             if (url != target) return@launch
-            com.vidgrab.app.core.common.PlaybackCounters.recordExtraction(
-                System.currentTimeMillis() - startedAt,
+            val extractionMs = System.currentTimeMillis() - startedAt
+            com.vidgrab.app.core.common.PlaybackCounters.recordExtraction(extractionMs)
+            com.vidgrab.app.core.common.PlaybackTiming.extractionDone(
+                com.vidgrab.app.core.common.PlaybackTiming.lastPath, extractionMs,
             )
             if (r is LoadState.Error && keepCurrent && previous != null) {
                 // Fresh extraction failed too: keep the page, try the muxed fallback.

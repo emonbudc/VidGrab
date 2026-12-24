@@ -99,6 +99,7 @@ internal class MediaRepositoryImpl(
                         com.vidgrab.app.core.common.PlaybackCounters.recordPrefetchHeadHit()
                     }
                 }
+                com.vidgrab.app.core.common.PlaybackTiming.lastPath = "cache"
                 return d
             }
         }
@@ -119,9 +120,12 @@ internal class MediaRepositoryImpl(
                 isPlayable = { it.hasPlayableStream() },
             )
             com.vidgrab.app.core.common.PlaybackCounters.recordHedge(result.winner, result.hedged)
+            com.vidgrab.app.core.common.PlaybackTiming.lastPath =
+                if (result.winner == com.vidgrab.app.core.common.ExtractionPath.SECONDARY) "ytdlp" else "newpipe"
             rememberWinner(result.winner)
             result.value
         } else {
+            com.vidgrab.app.core.common.PlaybackTiming.lastPath = "extractor"
             extractor.details(url)
         }
         return details.copy(related = details.related.distinctBy { i -> i.url })

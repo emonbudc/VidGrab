@@ -160,6 +160,9 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             }
 
+            GroupLabel("Playback timings")
+            TimingCard(context)
+
             GroupLabel("Open source")
             QtCard {
                 Column(Modifier.padding(16.dp)) {
@@ -297,5 +300,52 @@ private fun LinkChip(label: String, icon: ImageVector, onClick: () -> Unit) {
         androidx.compose.material3.Icon(icon, null, tint = cs.primary, modifier = Modifier.size(15.dp))
         Spacer(Modifier.size(6.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+    }
+}
+
+
+@Composable
+private fun TimingCard(context: Context) {
+    var tick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val records = androidx.compose.runtime.remember(tick) {
+        com.vidgrab.app.core.common.PlaybackTiming.snapshot()
+    }
+    QtCard {
+        Column(Modifier.padding(16.dp)) {
+            if (records.isEmpty()) {
+                Text(
+                    "No plays measured yet. Play a video, then come back here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                val medFrame = com.vidgrab.app.core.common.PlaybackTiming.median(records.map { it.tapToFirstFrameMs })
+                val medExtract = com.vidgrab.app.core.common.PlaybackTiming.median(records.map { it.extractionMs })
+                Text(
+                    "Median of ${records.size}: tap→first frame ${medFrame}ms · extraction ${medExtract}ms",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                records.take(10).forEach { r ->
+                    Text(
+                        r.line(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LinkChip("Copy timings", QtIcons.ContentCopy) {
+                    val text = records.joinToString("\n") { it.line() }
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("VidGrab timings", text))
+                }
+                LinkChip("Clear", QtIcons.Delete) {
+                    com.vidgrab.app.core.common.PlaybackTiming.clear(); tick++
+                }
+                LinkChip("Refresh", QtIcons.Refresh) { tick++ }
+            }
+        }
     }
 }
