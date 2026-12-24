@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-23T09:56:01.232Z",
+  "generatedAt": "2026-12-24T10:18:14.748Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
-    "installs": 84,
-    "installUsers": 84,
-    "videoDownloads": 1379,
+    "installs": 85,
+    "installUsers": 85,
+    "videoDownloads": 1401,
     "videoDownloadUsers": 41,
-    "activeUsers28d": 30,
-    "sessions28d": 272,
-    "crashFreeUsersRate": 0.9722222222222222,
+    "activeUsers28d": 31,
+    "sessions28d": 289,
+    "crashFreeUsersRate": 0.972972972972973,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-10",
-        "count": 3
-      },
       {
         "date": "2026-12-11",
         "count": 6
@@ -66,7 +62,11 @@
       },
       {
         "date": "2026-12-23",
-        "count": 2
+        "count": 5
+      },
+      {
+        "date": "2026-12-24",
+        "count": 19
       }
     ]
   },
@@ -75,21 +75,21 @@
     "intervalDays": 7,
     "summaryDays": 90,
     "summary": {
-      "totalUsers": 93,
-      "totalSessions": 1193,
+      "totalUsers": 97,
+      "totalSessions": 1230,
       "events": 9,
       "impactedUsers": 4,
       "impactedSessions": 8,
-      "crashFreeUsersPercent": 95.69892,
-      "crashFreeSessionsPercent": 99.32942
+      "crashFreeUsersPercent": 95.87629,
+      "crashFreeSessionsPercent": 99.349594
     },
-    "issueCount": 2,
-    "openIssues": 2,
-    "fatalIssues": 2,
+    "issueCount": 1,
+    "openIssues": 1,
+    "fatalIssues": 1,
     "nonFatalIssues": 0,
     "anrIssues": 0,
-    "eventCount": 6,
-    "affectedUsers": 2,
+    "eventCount": 5,
+    "affectedUsers": 1,
     "issues": [
       {
         "id": "ea43608101f3a0dd3c3bb1b5d9a15537",
@@ -108,35 +108,16 @@
           "SIGNAL_FRESH"
         ],
         "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B2499140044000172E5ACDBE6445EF4_2298909867082856329",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/ea43608101f3a0dd3c3bb1b5d9a15537?&time=1797414965000:1798019765000"
-      },
-      {
-        "id": "861a9e552e0f0202468231e14efae79e",
-        "title": "okhttp3.internal.concurrent.TaskRunner.awaitTaskToRun",
-        "subtitle": "java.lang.OutOfMemoryError",
-        "errorType": "FATAL",
-        "state": "OPEN",
-        "events": 1,
-        "users": 1,
-        "sessions": 1,
-        "firstSeen": null,
-        "lastSeen": null,
-        "version": "1.1.0",
-        "firstVersion": "1.1.0",
-        "signals": [
-          "SIGNAL_FRESH"
-        ],
-        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B227171017600010857290B4BF5977A_2298303302893873833",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/861a9e552e0f0202468231e14efae79e?&time=1797414965000:1798019765000"
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/ea43608101f3a0dd3c3bb1b5d9a15537?&time=1797502698000:1798107498000"
       }
     ]
   },
   "traffic": null,
   "github": {
     "releaseCount": 20,
-    "apkDownloads": 233,
-    "assetDownloads": 316,
+    "apkDownloads": 240,
+    "assetDownloads": 325,
     "latestTag": "v1.3.6",
-    "latestDownloads": 11
+    "latestDownloads": 18
   }
 }
