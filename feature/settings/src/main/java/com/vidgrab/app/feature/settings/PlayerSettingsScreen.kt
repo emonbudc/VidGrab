@@ -84,6 +84,12 @@ fun PlayerSettingsScreen(onBack: () -> Unit) {
                     choice = Choice("Prefetch next videos", PrefetchMode.entries, { it.label }, s.prefetchMode) { v -> set { it.copy(prefetchMode = v) } }
                 }
                 RowDivider()
+                SwitchRow(
+                    "Small head prefetch on mobile data",
+                    "With prefetch set to All networks, also fetch the first 256 KB of the top visible video so it starts faster. Metered connections and Data Saver still block it",
+                    s.mobileHeadPrefetch, QtIcons.Bolt,
+                ) { v -> set { it.copy(mobileHeadPrefetch = v) } }
+                RowDivider()
                 SwitchRow("Keep screen on", "While a video is playing", s.keepScreenOn, QtIcons.LightMode) { v -> set { it.copy(keepScreenOn = v) } }
                 RowDivider()
                 SwitchRow(

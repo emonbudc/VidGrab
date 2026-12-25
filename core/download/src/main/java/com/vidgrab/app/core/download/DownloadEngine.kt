@@ -71,7 +71,16 @@ internal class DownloadEngine(
     private val universal: UniversalExtractor?,
 ) : DownloadManager {
 
-    private val transfer = TransferClient(client, hls) { settings.current().speedLimitKbps * 1024L }
+    // Phase 3 download-vs-playback priority: while a video plays/buffers, total
+    // download throughput is capped (the user's stricter limit still wins) so
+    // downloads cannot starve the player's next segments. The rate limiter
+    // re-reads this about once a second, so the cap lifts shortly after pause/end.
+    private val transfer = TransferClient(client, hls) {
+        com.vidgrab.app.core.common.DownloadPriority.effectiveLimitBytesPerSec(
+            settings.current().speedLimitKbps * 1024L,
+            com.vidgrab.app.core.common.PlaybackActivity.isActive,
+        )
+    }
     private val post = DownloadPostProcessor(context, dao, notifier)
     private val subtitleDownloader = SubtitleDownloader(transfer.http)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

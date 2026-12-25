@@ -3,6 +3,7 @@ package com.vidgrab.app.feature.browser
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -106,6 +107,12 @@ private fun LoginContent(site: LoginSite, switchAccount: Boolean, onClose: () ->
                     settings.domStorageEnabled = true
                     settings.databaseEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = true
+                    // Platform-default HTTP caching (see BrowserScreen) and a
+                    // renderer that stays important while the sign-in is visible.
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                    }
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
                     settings.builtInZoomControls = true

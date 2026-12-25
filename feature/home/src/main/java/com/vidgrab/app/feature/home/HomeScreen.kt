@@ -25,6 +25,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -190,6 +191,13 @@ private fun HomeFeed(
             val state = rememberLazyListState()
             LaunchedEffect(ui.refreshing) { if (!ui.refreshing) state.scrollToItem(0) }
             state.OnNearEnd { vm.loadMoreFeed() }
+            // Warm the top visible videos' details before the tap; scrolling
+            // replaces the pending set (see ListPrefetchController).
+            LaunchedEffect(state, ui.items) {
+                snapshotFlow {
+                    state.layoutInfo.visibleItemsInfo.mapNotNull { ui.items.getOrNull(it.index) }
+                }.collect { vm.onVisibleItems(it) }
+            }
             LazyColumn(
                 state = state,
                 modifier = Modifier.fillMaxSize(),

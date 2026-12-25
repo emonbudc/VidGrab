@@ -75,7 +75,17 @@ object Shields {
 
     fun isDownFor(host: String?): Boolean {
         val h = host?.lowercase()?.removePrefix("www.") ?: return false
-        return _settings.value.downForHosts.any { h == it || h.endsWith(".$it") }
+        // Suffix lookup instead of scanning every entry: h is down when h or
+        // any parent domain of h is in the set (same rule as before).
+        val down = _settings.value.downForHosts
+        if (down.isEmpty()) return false
+        var suffix = h
+        while (true) {
+            if (suffix in down) return true
+            val dot = suffix.indexOf('.')
+            if (dot < 0) return false
+            suffix = suffix.substring(dot + 1)
+        }
     }
 
     fun countBlocked(n: Int = 1) {
@@ -93,12 +103,20 @@ object Shields {
      * except for the well-known ad/tracker endpoints that are never content.
      */
     fun shouldBlock(url: String, pageHost: String?): Boolean {
-        val s = _settings.value
-        if (!s.enabled || !s.blockAdsTrackers || isDownFor(pageHost)) return false
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
-        val path = (uri.path.orEmpty()).lowercase()
-        val query = (uri.rawQuery.orEmpty()).lowercase()
+        return shouldBlock(host, uri.path.orEmpty().lowercase(), uri.rawQuery.orEmpty().lowercase(), pageHost)
+    }
+
+    /**
+     * [shouldBlock] with the request already split by the caller.
+     * shouldInterceptRequest runs for every subresource (every media segment
+     * included) and already holds an android.net.Uri, so it must not pay for
+     * a second URI parse here. [host], [path] and [query] are lower-case.
+     */
+    fun shouldBlock(host: String, path: String, query: String, pageHost: String?): Boolean {
+        val s = _settings.value
+        if (!s.enabled || !s.blockAdsTrackers || isDownFor(pageHost)) return false
         // Media (the thing VidGrab exists to download) is never blocked, even
         // when an ad network happens to host the file.
         if (isMediaPath(path)) return false
@@ -132,17 +150,40 @@ object Shields {
     }
 
     fun isTrackerHost(host: String): Boolean {
-        val h = host.lowercase()
-        return TRACKER_HOSTS.any { h == it || h.endsWith(".$it") }
+        // Host-indexed lookup: a host is a tracker when it or any parent
+        // domain is listed. Walking the host's own suffixes (a handful of
+        // set lookups) replaces scanning the whole list with endsWith on
+        // every request — identical result, far less work per segment.
+        var suffix = host.lowercase()
+        while (true) {
+            if (suffix in TRACKER_HOSTS) return true
+            val dot = suffix.indexOf('.')
+            if (dot < 0) return false
+            suffix = suffix.substring(dot + 1)
+        }
     }
 
     private fun isCodeOrDataPath(path: String): Boolean =
-        listOf(".js", ".mjs", ".css", ".json", ".wasm", ".map")
-            .any { path.endsWith(it) }
+        path.substringAfterLast('.', "") in CODE_OR_DATA_EXTENSIONS
 
-    private fun isMediaPath(path: String): Boolean =
-        listOf(".mp4", ".m4v", ".webm", ".m3u8", ".mp3", ".m4a", ".jpg", ".jpeg", ".png", ".webp", ".gif")
-            .any { path.endsWith(it) }
+    /**
+     * Media is never blocked (see [shouldBlock]). Segments and manifests
+     * (.ts/.m4s/.mpd, googlevideo's /videoplayback) count as media too:
+     * they are the bulk of requests during playback, and stopping one
+     * stalls the player instead of removing an ad box.
+     */
+    fun isMediaPath(path: String): Boolean =
+        path.substringAfterLast('.', "") in MEDIA_EXTENSIONS ||
+            path.endsWith("/videoplayback")
+
+    private val CODE_OR_DATA_EXTENSIONS = setOf("js", "mjs", "css", "json", "wasm", "map")
+
+    private val MEDIA_EXTENSIONS = setOf(
+        "mp4", "m4v", "webm", "mov", "flv", "ogv",
+        "m3u8", "m3u", "mpd", "ts", "m4s",
+        "mp3", "m4a", "aac", "ogg", "wav", "flac",
+        "jpg", "jpeg", "png", "webp", "gif",
+    )
 
     /** http:// -> https:// for navigations, except local/LAN addresses that have no certificate. */
     fun upgradeToHttps(url: String): String {
@@ -164,10 +205,19 @@ object Shields {
             (nums[0] == 192 && nums[1] == 168)
     }
 
+    /** Cached [cosmeticScript] for the down-host set it was built from. */
+    @Volatile private var cosmeticCache: Pair<Set<String>, String>? = null
+
     /** Cosmetic script honouring per-site Shields-down hosts. */
     fun cosmeticScript(): String {
-        val down = _settings.value.downForHosts.joinToString(",") { "'$it'" }
-        return "if(![$down].some(function(h){var x=location.hostname.replace(/^www\\./,'');return x===h||x.endsWith('.'+h);})){\n" + COSMETIC_JS + "\n}"
+        // Rebuilding this concatenates the whole selector script; it only
+        // changes when the down-host set does, so cache it.
+        val downHosts = _settings.value.downForHosts
+        cosmeticCache?.let { if (it.first == downHosts) return it.second }
+        val down = downHosts.joinToString(",") { "'$it'" }
+        val script = "if(![$down].some(function(h){var x=location.hostname.replace(/^www\\./,'');return x===h||x.endsWith('.'+h);})){\n" + COSMETIC_JS + "\n}"
+        cosmeticCache = downHosts to script
+        return script
     }
 
     /**

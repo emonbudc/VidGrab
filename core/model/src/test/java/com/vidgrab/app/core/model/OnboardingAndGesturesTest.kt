@@ -30,6 +30,8 @@ class OnboardingAndGesturesTest {
     @Test
     fun prefetchDefaultsToWifiOnly() {
         assertEquals(PrefetchMode.WIFI_ONLY, AppSettings().prefetchMode)
+        // Mobile-data head prefetch is opt-in: never spend mobile data unasked.
+        assertFalse(AppSettings().mobileHeadPrefetch)
     }
 
     @Test

@@ -42,7 +42,9 @@ class PlaybackTuningTest {
 
     @Test
     fun `start cap follows measured bandwidth`() {
-        assertEquals(720, PlaybackTuning.startCapForBandwidth(0))
+        // Unknown bandwidth starts light for a fast first frame, then steps up.
+        assertEquals(480, PlaybackTuning.startCapForBandwidth(0))
+        assertEquals(480, PlaybackTuning.startCapForBandwidth(-1))
         assertEquals(360, PlaybackTuning.startCapForBandwidth(800_000))
         assertEquals(480, PlaybackTuning.startCapForBandwidth(2_000_000))
         assertEquals(720, PlaybackTuning.startCapForBandwidth(10_000_000))
@@ -53,10 +55,11 @@ class PlaybackTuningTest {
 
     @Test
     fun `auto choice prefers vp9 then muxed then light frame rate`() {
-        fun opt(height: Int, fps: Int, codec: String, muxed: Boolean) = DownloadOption(
+        fun opt(height: Int, fps: Int, codec: String, muxed: Boolean, bitrate: Int = 0) = DownloadOption(
             id = "$height-$fps-$codec-$muxed", kind = FormatKind.VIDEO, title = "", info = "",
             ext = "mp4", mimeType = "video/mp4", url = "https://x/$height",
             audioUrl = if (muxed) null else "https://x/a", height = height, fps = fps, codec = codec,
+            bitrate = bitrate,
         )
         val options = listOf(
             opt(720, 60, "avc1", muxed = false),
@@ -71,6 +74,99 @@ class PlaybackTuningTest {
         assertEquals(null, PlaybackTuning.chooseAutoOption(options, 720, hardwareVp9 = false)?.audioUrl)
         // Lower cap picks the lower height.
         assertEquals(480, PlaybackTuning.chooseAutoOption(options, 480, hardwareVp9 = true)?.height)
+    }
+
+    @Test
+    fun `auto choice ranks hardware av1 first and never picks software av1`() {
+        fun opt(height: Int, codec: String, muxed: Boolean = false) = DownloadOption(
+            id = "$height-$codec-$muxed", kind = FormatKind.VIDEO, title = "", info = "",
+            ext = "mp4", mimeType = "video/mp4", url = "https://x/$height-$codec",
+            audioUrl = if (muxed) null else "https://x/a", height = height, fps = 30, codec = codec,
+        )
+        val options = listOf(
+            opt(720, "av01.0.08M.08"),
+            opt(720, "vp09.00.40.08"),
+            opt(720, "avc1.64001f", muxed = true),
+            opt(1080, "av01.0.12M.08"),
+        )
+        // Hardware AV1 beats hardware VP9 at the cap height.
+        assertEquals(
+            "av01.0.08M.08",
+            PlaybackTuning.chooseAutoOption(options, 720, hardwareVp9 = true, hardwareAv1 = true)?.codec,
+        )
+        // No hardware AV1: AV1 is excluded entirely, VP9 wins — never software AV1.
+        assertEquals(
+            "vp09.00.40.08",
+            PlaybackTuning.chooseAutoOption(options, 720, hardwareVp9 = true, hardwareAv1 = false)?.codec,
+        )
+        // AV1-only height above the rest: without hardware AV1 the lower height is chosen.
+        assertEquals(
+            720,
+            PlaybackTuning.chooseAutoOption(options, 1080, hardwareVp9 = true, hardwareAv1 = false)?.height,
+        )
+        assertEquals(
+            1080,
+            PlaybackTuning.chooseAutoOption(options, 1080, hardwareVp9 = true, hardwareAv1 = true)?.height,
+        )
+        // Only AV1 exists and no hardware decoder: no Auto choice (caller falls back).
+        assertNull(
+            PlaybackTuning.chooseAutoOption(
+                listOf(opt(720, "av01.0.08M.08")), 720, hardwareVp9 = true, hardwareAv1 = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `muxed wins for fast start only when its bitrate is close`() {
+        fun opt(height: Int, codec: String, muxed: Boolean, bitrate: Int) = DownloadOption(
+            id = "$height-$codec-$muxed-$bitrate", kind = FormatKind.VIDEO, title = "", info = "",
+            ext = "mp4", mimeType = "video/mp4", url = "https://x/$height-$codec",
+            audioUrl = if (muxed) null else "https://x/a", height = height, fps = 30, codec = codec,
+            bitrate = bitrate,
+        )
+        // 480p: muxed AVC 900k vs VP9 video 700k (+audio) — close, one connection wins.
+        val close = listOf(
+            opt(480, "vp09", muxed = false, bitrate = 700),
+            opt(480, "avc1", muxed = true, bitrate = 900),
+        )
+        assertEquals(
+            null,
+            PlaybackTuning.chooseAutoOption(close, 480, hardwareVp9 = true, hardwareAv1 = true)?.audioUrl,
+        )
+        // 720p: muxed AVC 2400k vs VP9 1100k — much heavier, lighter separate stream wins.
+        val heavy = listOf(
+            opt(720, "vp09", muxed = false, bitrate = 1_100),
+            opt(720, "avc1", muxed = true, bitrate = 2_400),
+        )
+        assertEquals(
+            "vp09",
+            PlaybackTuning.chooseAutoOption(heavy, 720, hardwareVp9 = true, hardwareAv1 = true)?.codec,
+        )
+        // Unknown bitrates never promote muxed over a hardware codec.
+        val unknown = listOf(
+            opt(480, "vp09", muxed = false, bitrate = 0),
+            opt(480, "avc1", muxed = true, bitrate = 900),
+        )
+        assertEquals(
+            "vp09",
+            PlaybackTuning.chooseAutoOption(unknown, 480, hardwareVp9 = true, hardwareAv1 = true)?.codec,
+        )
+    }
+
+    @Test
+    fun `buffer and cache tuning values`() {
+        assertEquals(700, PlaybackTuning.BUFFER_FOR_PLAYBACK_MS)
+        assertEquals(1_500, PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+        assertEquals(15_000, PlaybackTuning.minBufferMs(onWifi = true))
+        assertEquals(30_000, PlaybackTuning.minBufferMs(onWifi = false))
+        // LoadControl invariants: start/rebuffer below min, min below max.
+        assertEquals(
+            true,
+            PlaybackTuning.BUFFER_FOR_PLAYBACK_MS < PlaybackTuning.minBufferMs(onWifi = true) &&
+                PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS < PlaybackTuning.minBufferMs(onWifi = true) &&
+                PlaybackTuning.minBufferMs(onWifi = false) <= PlaybackTuning.MAX_BUFFER_MS,
+        )
+        assertEquals(512L * 1024 * 1024, PlaybackTuning.CACHE_MAX_BYTES)
     }
 
     @Test

@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -183,14 +184,73 @@ private const val SILENT_JS = """
 }catch(e){}})();
 """
 
+/**
+ * Only the parts of the rendered page the page parser reads: title, meta
+ * (og:/twitter:/video:), <source>/<video> tags, JSON-LD, player-config
+ * data attributes, and inline scripts that mention a stream or a known
+ * player key. Serialising the whole DOM (outerHTML) on a heavy page
+ * costs main-thread time and a multi-MB string bridge crossing, three
+ * times per page (finished + delayed + history update), for markup the
+ * parser never looks at. Very large scripts are windowed around the
+ * markers instead of shipped whole (mediaDefinitions arrays stay whole:
+ * the parser needs the balanced array). Falls back to outerHTML if
+ * anything in here throws.
+ */
+private const val GRAB_JS = """
+(function(){try{
+ var out=[];
+ if(document.title)out.push('<title>'+document.title.replace(/</g,'&lt;')+'</title>');
+ document.querySelectorAll('meta,source').forEach(function(el){out.push(el.outerHTML);});
+ document.querySelectorAll('video').forEach(function(v){try{
+   var c=v.cloneNode(false);
+   if(!c.getAttribute('src')&&v.currentSrc)c.setAttribute('src',v.currentSrc);
+   out.push(c.outerHTML);}catch(e){}});
+ document.querySelectorAll('[data-setup],[data-config],[data-player],[data-video],[data-src],[data-file]')
+  .forEach(function(el){out.push(el.outerHTML);});
+ var marker=/mediaDefinitions|setVideoUrl|setVideoHLS|browser_native|playable_url|playAddr|video_url|video_duration|hlsUrl|hls_url|manifestUrl|\.mp4|\.m3u8|\.webm|\.mov/;
+ document.querySelectorAll('script').forEach(function(s){
+  var t=s.textContent; if(!t)return;
+  if((s.type||'').indexOf('ld+json')>=0){out.push('<script type="application/ld+json">'+t+'</script>');return;}
+  if(!marker.test(t))return;
+  if(t.length<=262144||t.indexOf('mediaDefinitions')>=0){out.push(t);return;}
+  var re=new RegExp(marker.source,'g'),m,n=0;
+  while((m=re.exec(t))!==null&&n<24){
+   out.push(t.substring(Math.max(0,m.index-1500),m.index+1500));
+   re.lastIndex=m.index+1500; n++;
+  }
+ });
+ return out.join('\n');
+}catch(e){try{return document.documentElement.outerHTML;}catch(x){return '';}}})();
+"""
+
+/** Last fragment handed to each view model, to skip identical re-parses. */
+private val lastGrab = java.util.Collections.synchronizedMap(
+    java.util.WeakHashMap<BrowserViewModel, Triple<String, Pair<Int, Int>, Long>>(),
+)
+
 /** Hands the rendered page (after scripts, with the user's session) to the page parser. */
 private fun grabHtml(view: WebView, vm: BrowserViewModel) {
     val url = view.url ?: return
-    view.evaluateJavascript("document.documentElement.outerHTML") { quoted ->
+    view.evaluateJavascript(GRAB_JS) { quoted ->
         val html = runCatching { org.json.JSONArray("[$quoted]").getString(0) }.getOrNull() ?: return@evaluateJavascript
+        // The delayed re-grabs exist for players that inject config late;
+        // when the fragment is unchanged the parse result would be too.
+        // The short window keeps a later back-navigation re-parsing.
+        val now = System.currentTimeMillis()
+        val fingerprint = html.hashCode() to html.length
+        synchronized(lastGrab) {
+            val prev = lastGrab[vm]
+            if (prev != null && prev.first == url && prev.second == fingerprint && now - prev.third < 4000) {
+                return@evaluateJavascript
+            }
+            lastGrab[vm] = Triple(url, fingerprint, now)
+        }
         vm.onPageHtml(url, html)
     }
 }
+
+/** Media file extensions worth sniffing as download candidates (not segments). */
+private val SNIFF_EXTENSIONS = setOf("mp4", "m4v", "m4a", "mp3", "webm", "mov", "flv", "m3u8")
 
 /**
  * Runs fetch() inside the page so requests carry the page's own cookies, origin and TLS session —
@@ -228,6 +288,37 @@ const val BROWSER_HOME = "vidgrab://home"
  */
 private class PageHostHolder {
     @Volatile var host: String? = null
+
+    /**
+     * Which scripts were registered at document start for the current
+     * WebView. Those already ran for every frame of the navigation, so
+     * page-finished must not inject them a second time; scripts that
+     * were off at creation (Shields toggled since) still inject there.
+     * UI thread only.
+     */
+    var sniffAtStart = false
+    var fingerprintAtStart = false
+    var cosmeticAtStart = false
+    var silentAtStart = false
+
+    /** Last URL extension content scripts were injected for (UI thread). */
+    var lastExtensionUrl: String? = null
+
+    /** Media URLs already reported to the view model this page load. */
+    val seenMedia: MutableSet<String> =
+        java.util.Collections.synchronizedSet(LinkedHashSet())
+}
+
+/**
+ * Inject extension content scripts for [url], once per URL per page load.
+ * The script itself is guarded per href, but building/sending it on every
+ * SPA history update still cost disk reads and a renderer parse; a reload
+ * or navigation resets this via onPageStarted.
+ */
+private fun injectExtensions(view: WebView, url: String, holder: PageHostHolder) {
+    if (holder.lastExtensionUrl == url) return
+    holder.lastExtensionUrl = url
+    runCatching { Extensions.injectionScript(url) }.getOrNull()?.let { view.evaluateJavascript(it, null) }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -350,12 +441,21 @@ fun BrowserScreen(
         }
     }
 
-    // Periodically re-scan the page for players that load lazily.
+    // Periodically re-scan the page for players that load lazily. When the
+    // sniffer was registered at document start it is already in every
+    // frame (with its own interval), so a tiny scan trigger replaces
+    // re-sending and re-parsing the whole script every 2.5 s; the silent
+    // script's guard made its re-injection a no-op anyway.
     LaunchedEffect(webView, ui.url, home) {
         while (!home) {
             delay(2500)
-            if (silent) webView?.evaluateJavascript(SILENT_JS, null)
-            webView?.evaluateJavascript(SNIFF_JS, null)
+            val view = webView ?: continue
+            if (silent && !pageHost.silentAtStart) view.evaluateJavascript(SILENT_JS, null)
+            if (pageHost.sniffAtStart) {
+                view.evaluateJavascript("window.__qtScan&&window.__qtScan();", null)
+            } else {
+                view.evaluateJavascript(SNIFF_JS, null)
+            }
         }
     }
 
@@ -560,6 +660,17 @@ fun BrowserScreen(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
+                            // Explicitly the platform default: honour HTTP cache
+                            // headers. LOAD_CACHE_ELSE_NETWORK would serve stale
+                            // pages and expired player configs for a faster paint.
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            // Keep the renderer important while visible (video
+                            // playback); waive it when hidden so background tabs
+                            // can be reclaimed — except the invisible share-sheet
+                            // page, which must keep running unseen.
+                            if (Build.VERSION.SDK_INT >= 26) {
+                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !silent)
+                            }
                             settings.loadWithOverviewMode = true
                             settings.useWideViewPort = true
                             settings.builtInZoomControls = true
@@ -579,15 +690,25 @@ fun BrowserScreen(
                                 this, !(Shields.settings.value.enabled && Shields.settings.value.blockThirdPartyCookies),
                             )
                             // Run the detector in every frame (embedded players live in iframes) from the very start.
+                            pageHost.sniffAtStart = false
+                            pageHost.fingerprintAtStart = false
+                            pageHost.cosmeticAtStart = false
+                            pageHost.silentAtStart = false
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                 WebViewCompat.addDocumentStartJavaScript(this, SNIFF_JS, setOf("*"))
+                                pageHost.sniffAtStart = true
                                 if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
                                     WebViewCompat.addDocumentStartJavaScript(this, Shields.FINGERPRINT_JS, setOf("*"))
+                                    pageHost.fingerprintAtStart = true
                                 }
                                 if (!silent && Shields.settings.value.enabled && Shields.settings.value.blockAdsTrackers) {
                                     WebViewCompat.addDocumentStartJavaScript(this, Shields.cosmeticScript(), setOf("*"))
+                                    pageHost.cosmeticAtStart = true
                                 }
-                                if (silent) WebViewCompat.addDocumentStartJavaScript(this, SILENT_JS, setOf("*"))
+                                if (silent) {
+                                    WebViewCompat.addDocumentStartJavaScript(this, SILENT_JS, setOf("*"))
+                                    pageHost.silentAtStart = true
+                                }
                             }
                             if (defaultUserAgent == null) defaultUserAgent = settings.userAgentString
                             vm.userAgent = settings.userAgentString
@@ -657,6 +778,8 @@ fun BrowserScreen(
 
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                     pageHost.host = Urls.host(url)
+                                    pageHost.lastExtensionUrl = null
+                                    pageHost.seenMedia.clear()
                                     vm.onPageStarted(url)
                                     vm.onNavState(view.canGoBack(), view.canGoForward())
                                 }
@@ -666,16 +789,31 @@ fun BrowserScreen(
                                     // The WebView writes cookies to disk only every ~30 s: a sign-in followed by closing the app
                                     // (swiped away, killed in the background) would be lost. Save them as soon as a page is in.
                                     CookieManager.getInstance().flush()
-                                    if (silent) view.evaluateJavascript(SILENT_JS, null)
-                                    view.evaluateJavascript(SNIFF_JS, null)
+                                    // Document-start scripts already ran for this
+                                    // navigation in every frame; injecting them
+                                    // again only re-parsed them (their guards
+                                    // no-opped). Only inject what was not
+                                    // registered at creation — e.g. Shields
+                                    // switched on since — and just trigger a
+                                    // sniff scan instead of resending the script.
+                                    if (silent && !pageHost.silentAtStart) view.evaluateJavascript(SILENT_JS, null)
+                                    if (pageHost.sniffAtStart) {
+                                        view.evaluateJavascript("window.__qtScan&&window.__qtScan();", null)
+                                    } else {
+                                        view.evaluateJavascript(SNIFF_JS, null)
+                                    }
                                     if (!silent) {
-                                        if (Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection) {
+                                        if (!pageHost.fingerprintAtStart &&
+                                            Shields.settings.value.enabled && Shields.settings.value.fingerprintProtection
+                                        ) {
                                             view.evaluateJavascript(Shields.FINGERPRINT_JS, null)
                                         }
-                                        if (Shields.settings.value.enabled && Shields.settings.value.blockAdsTrackers) {
+                                        if (!pageHost.cosmeticAtStart &&
+                                            Shields.settings.value.enabled && Shields.settings.value.blockAdsTrackers
+                                        ) {
                                             view.evaluateJavascript(Shields.cosmeticScript(), null)
                                         }
-                                        runCatching { Extensions.injectionScript(url) }.getOrNull()?.let { view.evaluateJavascript(it, null) }
+                                        injectExtensions(view, url, pageHost)
                                     }
                                     grabHtml(view, vm)
                                     // Players often inject their config a moment after load.
@@ -686,7 +824,7 @@ fun BrowserScreen(
                                     pageHost.host = Urls.host(url)
                                     vm.onUrlChanged(url, view.title)
                                     // SPA route changes: run content scripts for the new URL (guarded against repeats).
-                                    if (!silent) runCatching { Extensions.injectionScript(url) }.getOrNull()?.let { view.evaluateJavascript(it, null) }
+                                    if (!silent) injectExtensions(view, url, pageHost)
                                     vm.onNavState(view.canGoBack(), view.canGoForward())
                                     view.postDelayed({ if (view.url == url) grabHtml(view, vm) }, 1500)
                                 }
@@ -695,24 +833,53 @@ fun BrowserScreen(
                                 // pageHost is kept current by the UI thread; StateFlow updates are thread-safe.
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                                     runCatching {
-                                        val u = request.url.toString()
-                                        // Phase 3: extension DNR/webRequest rules first; an
-                                        // explicit extension allow beats Shields.
-                                        val extDecision = if (!request.isForMainFrame)
-                                            ExtensionRuntime.networkDecision(u, pageHost.host) else null
-                                        if (!request.isForMainFrame && extDecision != false &&
-                                            (extDecision == true || Shields.shouldBlock(u, pageHost.host))) {
-                                            vm.onBlocked()
-                                            return@runCatching WebResourceResponse(
-                                                "text/plain", "utf-8", 403, "Blocked by Shields",
-                                                emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
-                                            )
+                                        val uri = request.url
+                                        val u = uri.toString()
+                                        // Host/path come from the Uri Android already
+                                        // parsed; re-parsing the string per request
+                                        // (per media segment) was pure overhead.
+                                        val host = uri.host?.lowercase()
+                                        val path = uri.path.orEmpty().lowercase()
+                                        if (!request.isForMainFrame) {
+                                            // Extension DNR/webRequest rules first; an
+                                            // explicit extension allow beats Shields.
+                                            // The decision is host-indexed, so a segment
+                                            // to an unrelated CDN costs a few lookups,
+                                            // while a rule targeting that host still
+                                            // blocks/allows it exactly as before.
+                                            val extDecision = ExtensionRuntime.networkDecision(u, pageHost.host, host)
+                                            val blocked = when {
+                                                extDecision == false -> false
+                                                extDecision == true -> true
+                                                // Media fast path: Shields never blocks
+                                                // media (segments/manifests included),
+                                                // so skip its marker scans entirely.
+                                                host == null || Shields.isMediaPath(path) -> false
+                                                else -> Shields.shouldBlock(
+                                                    host, path,
+                                                    uri.encodedQuery.orEmpty().lowercase(),
+                                                    pageHost.host,
+                                                )
+                                            }
+                                            if (blocked) {
+                                                vm.onBlocked()
+                                                return@runCatching WebResourceResponse(
+                                                    "text/plain", "utf-8", 403, "Blocked by Shields",
+                                                    emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
+                                                )
+                                            }
                                         }
-                                        val path = request.url.path.orEmpty().lowercase()
-                                        if (path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".m4a") || path.endsWith(".mp3") ||
-                                            path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".flv") || path.endsWith(".m3u8") ||
+                                        if (path.substringAfterLast('.', "") in SNIFF_EXTENSIONS ||
                                             u.contains("mime_type=video_mp4") || u.contains(".mp4?") || u.contains(".m3u8?")
-                                        ) vm.onMediaRequest(u)
+                                        ) {
+                                            // Range/seek requests repeat the same media
+                                            // URL; report each once per page load.
+                                            val firstSeen = synchronized(pageHost.seenMedia) {
+                                                if (pageHost.seenMedia.size > 128) pageHost.seenMedia.clear()
+                                                pageHost.seenMedia.add(u)
+                                            }
+                                            if (firstSeen) vm.onMediaRequest(u)
+                                        }
                                         null
                                     }.getOrNull()
 

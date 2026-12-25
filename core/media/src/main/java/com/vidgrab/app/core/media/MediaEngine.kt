@@ -3,6 +3,9 @@ package com.vidgrab.app.core.media
 import com.vidgrab.app.core.common.FriendlyError
 
 import android.content.Context
+import android.media.MediaCodecList
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -633,11 +636,22 @@ class MediaEngine private constructor(
         _snapshot.value = MediaSnapshot()
     }
 
+    /** Wi-Fi/ethernet right now; false on mobile data or when the network state is unreadable. */
+    private fun isOnWifi(): Boolean = runCatching {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(false)
+
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
+        // Min buffer is network-aware (mobile banks more against dips). LoadControl is fixed
+        // for the player's life, so this reflects the network at first play; a network switch
+        // mid-session keeps the original target until the player is rebuilt.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                PlaybackTuning.MIN_BUFFER_MS,
+                PlaybackTuning.minBufferMs(isOnWifi()),
                 PlaybackTuning.MAX_BUFFER_MS,
                 PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
                 PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
@@ -780,6 +794,24 @@ class MediaEngine private constructor(
         private const val METRICS_PREFS = "playback_metrics"
         private const val KEY_LAST_BPS = "last_bps"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36"
+
+        /**
+         * Hardware AV1 decode, for Auto stream choice: AV1 carries the least bitrate at a
+         * height, but only in hardware — software AV1 (the c2.android/omx.google decoders
+         * most phones ship) costs battery/heat and drops frames, so it does not count.
+         * Same name heuristic as the hardware-VP9 check in DeviceCodecs.
+         */
+        val hasHardwareAv1: Boolean by lazy {
+            runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                    if (info.isEncoder) return@any false
+                    val name = info.name.lowercase()
+                    val software = name.startsWith("omx.google.") ||
+                        name.startsWith("c2.android.") || name.contains(".sw.")
+                    !software && info.supportedTypes.any { it.equals("video/av01", ignoreCase = true) }
+                }
+            }.getOrDefault(false)
+        }
 
         @Volatile
         private var instance: MediaEngine? = null

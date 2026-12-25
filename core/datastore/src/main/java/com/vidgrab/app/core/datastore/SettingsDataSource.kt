@@ -69,6 +69,7 @@ class SettingsDataSource(private val context: Context) {
         val autoPip = booleanPreferencesKey("auto_pip")
         val autoplayNext = booleanPreferencesKey("autoplay_next")
         val prefetchMode = stringPreferencesKey("prefetch_mode")
+        val mobileHeadPrefetch = booleanPreferencesKey("mobile_head_prefetch")
         val subtitleLanguage = stringPreferencesKey("subtitle_language")
         val downloadSubtitles = booleanPreferencesKey("download_subtitles")
         val autoShowSubtitles = booleanPreferencesKey("auto_show_subtitles")
@@ -139,6 +140,7 @@ class SettingsDataSource(private val context: Context) {
             p[K.autoPip] = s.autoPip
             p[K.autoplayNext] = s.autoplayNext
             p[K.prefetchMode] = s.prefetchMode.name
+            p[K.mobileHeadPrefetch] = s.mobileHeadPrefetch
             p[K.subtitleLanguage] = s.subtitleLanguage
             p[K.downloadSubtitles] = s.downloadSubtitles
             p[K.autoShowSubtitles] = s.autoShowSubtitles
@@ -183,6 +185,7 @@ class SettingsDataSource(private val context: Context) {
         autoPip = p[K.autoPip] ?: true,
         autoplayNext = p[K.autoplayNext] ?: true,
         prefetchMode = p[K.prefetchMode]?.let { runCatching { PrefetchMode.valueOf(it) }.getOrNull() } ?: PrefetchMode.WIFI_ONLY,
+        mobileHeadPrefetch = p[K.mobileHeadPrefetch] ?: false,
         subtitleLanguage = p[K.subtitleLanguage] ?: "",
         downloadSubtitles = p[K.downloadSubtitles] ?: true,
         autoShowSubtitles = p[K.autoShowSubtitles] ?: true,

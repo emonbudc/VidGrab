@@ -201,7 +201,7 @@ class ShortsViewModel(
     private fun playDetails(d: VideoDetails) {
         val cap = PlaybackTuning.startCapForBandwidth(player.estimatedBitrateBps()).coerceIn(480, 720)
         val option = PlaybackTuning.chooseAutoOption(
-            d.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
+            d.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1,
         )
         val uri = option?.url ?: d.playbackUrl ?: d.hlsUrl ?: run {
             shortRecovering = false
@@ -248,7 +248,7 @@ class ShortsViewModel(
                         .coerceIn(480, 720)
                     val option = PlaybackTuning.chooseAutoOption(
                         details.options, cap,
-                        com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
+                        com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1,
                     )
                     val uri = option?.url ?: details.playbackUrl ?: return@launch
                     val bytes = runCatching {

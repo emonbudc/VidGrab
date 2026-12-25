@@ -151,6 +151,9 @@ class PlayerController(
         }
         scope.launch {
             engine.snapshot.collect { snapshot ->
+                // Phase 3: downloads and list prefetch yield while playing/buffering.
+                com.vidgrab.app.core.common.PlaybackActivity.isActive =
+                    snapshot.isPlaying || snapshot.isBuffering
                 sync(snapshot)
                 val ended = snapshot.atEnd()
                 if (ended && !endedHandled) {

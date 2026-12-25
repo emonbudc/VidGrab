@@ -293,6 +293,16 @@ internal class MediaRepositoryImpl(
             caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
+    override fun isMeteredOrDataSaver(): Boolean {
+        val cm = context?.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        // Data Saver on (and this app not whitelisted): no speculative bytes at all.
+        if (cm.restrictBackgroundStatus ==
+            android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        ) return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return true
+        return !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
     private class ShortsCursor(
         var accountPage: Any? = null,
         var accountDone: Boolean = false,

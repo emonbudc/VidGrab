@@ -44,10 +44,21 @@ data class ResultsUi(
     val nextPage: Any? = null,
 )
 
-class SearchResultsViewModel(private val media: MediaRepository) : ViewModel() {
+class SearchResultsViewModel(
+    private val media: MediaRepository,
+    settings: com.vidgrab.app.core.data.SettingsRepository,
+    headPrefetcher: com.vidgrab.app.core.data.StreamHeadPrefetcher,
+) : ViewModel() {
     private val _ui = MutableStateFlow(ResultsUi())
     val ui: StateFlow<ResultsUi> = _ui
     private var query = ""
+
+    private val listPrefetch = com.vidgrab.app.core.data.ListPrefetchController(
+        media, settings, headPrefetcher, viewModelScope,
+    )
+
+    /** Top visible results, top first: warms their details before the tap. */
+    fun onVisibleItems(items: List<MediaItem>) = listPrefetch.onVisible(items)
 
     fun start(q: String) {
         if (q == query) return

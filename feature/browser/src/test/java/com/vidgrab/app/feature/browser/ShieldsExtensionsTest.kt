@@ -137,6 +137,43 @@ class ShieldsExtensionsTest {
     }
 
     @Test
+    fun `media segments and manifests are never blocked`() {
+        // Playback segments are the bulk of browser requests; Shields'
+        // media exemption covers them so the fast path can skip its scans.
+        assertFalse(Shields.shouldBlock("https://cdn.example.com/v/seg-12.ts", "news.site"))
+        assertFalse(Shields.shouldBlock("https://cdn.example.com/v/chunk.m4s", "news.site"))
+        assertFalse(Shields.shouldBlock("https://cdn.example.com/v/manifest.mpd", "news.site"))
+        assertFalse(Shields.shouldBlock("https://rr2---sn.example.googlevideo.com/videoplayback?id=1", "youtube.com"))
+        assertTrue(Shields.isMediaPath("/v/seg-12.ts"))
+        assertFalse(Shields.isMediaPath("/ads/banner.js"))
+        // Tracker hosts still block non-media, subdomains included.
+        assertTrue(Shields.isTrackerHost("a.b.doubleclick.net"))
+        assertFalse(Shields.isTrackerHost("notdoubleclick.net"))
+        assertFalse(Shields.isTrackerHost("doubleclick.net.evil.com"))
+    }
+
+    @Test
+    fun `dnr rules index only when provably host scoped`() {
+        assertEquals(
+            listOf("doubleclick.net"),
+            DnrRule(urlFilter = "||doubleclick.net^").indexHosts(),
+        )
+        assertEquals(
+            listOf("example.com"),
+            DnrRule(urlFilter = "||example.com/ads/*").indexHosts(),
+        )
+        assertEquals(
+            listOf("example.com"),
+            DnrRule(requestDomains = listOf("example.com"), regexFilter = "ads").indexHosts(),
+        )
+        // Anything that could match another host stays unindexed.
+        assertNull(DnrRule(urlFilter = "||doubleclick.net").indexHosts())
+        assertNull(DnrRule(urlFilter = "/ads/*").indexHosts())
+        assertNull(DnrRule(regexFilter = "doubleclick").indexHosts())
+        assertNull(DnrRule().indexHosts())
+    }
+
+    @Test
     fun `chrome web store gets desktop user agent`() {
         assertTrue(needsDesktopUserAgent("https://chromewebstore.google.com/"))
         assertTrue(needsDesktopUserAgent("https://chromewebstore.google.com/detail/ublock-origin/cjpalhdlnbpafiamejdnhcphjbkeiagm"))

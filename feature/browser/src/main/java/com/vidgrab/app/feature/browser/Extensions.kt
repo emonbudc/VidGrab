@@ -443,6 +443,11 @@ object Extensions {
         }
     }
 
+    private val matchPatternRegex = Regex("""^(\*|https?|file|ftp)://([^/]*)(/.*)?$""")
+
+    /** Compiled glob patterns, bounded like the DNR pattern cache. */
+    private val globCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
     // WebExtension match pattern (scheme://host/path with wildcards) against a page URL.
     fun matchesPattern(pattern: String, url: String): Boolean {
         if (pattern == "<all_urls>") return url.startsWith("http")
@@ -450,7 +455,7 @@ object Extensions {
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host?.lowercase() ?: return false
         val path = uri.path.orEmpty().ifBlank { "/" }
-        val m = Regex("""^(\*|https?|file|ftp)://([^/]*)(/.*)?$""").matchEntire(pattern.trim())
+        val m = matchPatternRegex.matchEntire(pattern.trim())
             ?: return globMatch(pattern, url)
         val (pScheme, pHost, pPath) = m.destructured
         if (pScheme != "*" && pScheme != scheme) return false
@@ -468,17 +473,61 @@ object Extensions {
     }
 
     private fun globMatch(glob: String, value: String): Boolean {
-        val regex = glob.split('*').joinToString(".*") { Regex.escape(it) }
-        return Regex("^$regex$", RegexOption.DOT_MATCHES_ALL).matches(value)
+        // This runs per webRequest pattern per network request; compiling
+        // the glob every time dwarfed the match itself.
+        val regex = globCache[glob] ?: run {
+            if (globCache.size > 512) globCache.clear()
+            val built = Regex(
+                "^" + glob.split('*').joinToString(".*") { Regex.escape(it) } + "$",
+                RegexOption.DOT_MATCHES_ALL,
+            )
+            globCache.putIfAbsent(glob, built) ?: built
+        }
+        return regex.matches(value)
     }
+
+    /**
+     * Built injection scripts by page URL, for the extension list they were
+     * built from. Building one reads every matching content-script file
+     * from disk; page-finished and every SPA history update asked for it,
+     * so the same page paid that disk + string cost again and again.
+     * Any install/enable/remove replaces [_list] and drops the cache.
+     */
+    @Volatile private var injectionCacheSource: List<BrowserExtension>? = null
+    private val injectionCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, String?>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>) = size > 16
+        },
+    )
 
     /**
      * The JS to evaluate in [url]'s page: chrome.* shim + every enabled
      * extension's matching content scripts and CSS. Null when nothing applies.
      */
     fun injectionScript(url: String): String? {
-        val enabled = _list.value.filter { it.enabled }
-        if (enabled.isEmpty() || !url.startsWith("http")) return null
+        if (!url.startsWith("http")) return null
+        val source = _list.value
+        if (injectionCacheSource !== source) {
+            synchronized(injectionCache) {
+                if (injectionCacheSource !== source) {
+                    injectionCache.clear()
+                    injectionCacheSource = source
+                }
+            }
+        }
+        synchronized(injectionCache) {
+            if (injectionCache.containsKey(url)) return injectionCache[url]
+        }
+        val built = buildInjectionScript(url, source)
+        synchronized(injectionCache) {
+            if (injectionCacheSource === source) injectionCache[url] = built
+        }
+        return built
+    }
+
+    private fun buildInjectionScript(url: String, source: List<BrowserExtension>): String? {
+        val enabled = source.filter { it.enabled }
+        if (enabled.isEmpty()) return null
         val parts = mutableListOf<String>()
         enabled.forEach { ext ->
             val dir = File(root(), ext.id)

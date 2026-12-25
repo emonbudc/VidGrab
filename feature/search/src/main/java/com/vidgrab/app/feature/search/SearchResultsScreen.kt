@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -118,6 +119,13 @@ fun SearchResultsScreen(
             else -> {
                 val state = rememberLazyListState()
                 state.OnNearEnd { vm.loadMore() }
+                // Warm the top visible results' details before the tap; scrolling
+                // replaces the pending set (see ListPrefetchController).
+                LaunchedEffect(state, ui.items) {
+                    snapshotFlow {
+                        state.layoutInfo.visibleItemsInfo.mapNotNull { ui.items.getOrNull(it.index) }
+                    }.collect { vm.onVisibleItems(it) }
+                }
                 LazyColumn(mod, state = state) {
                     items(ui.items, key = { it.url }) { item ->
                         Box(Modifier.animateItem()) { MediaRow(item, onClick = { onOpen(item) }, onDownload = { sheet.open(item) }) }

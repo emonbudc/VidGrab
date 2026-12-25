@@ -34,6 +34,13 @@ interface MediaRepository {
     ): List<String> = emptyList()
     /** True on Wi-Fi/ethernet right now (stream-head prefetch stays Wi-Fi-only). */
     fun isOnWifi(): Boolean = false
+    /**
+     * True when the active network is metered or Android Data Saver is restricting
+     * background data. Speculative mobile-data work must stay off then, whatever
+     * the in-app prefetch settings say. Defaults to true (assume metered) so a
+     * repository without network access never spends the user's data.
+     */
+    fun isMeteredOrDataSaver(): Boolean = true
     /** Records that [url]'s stream head was prefetched ([bytes] downloaded) for hit/waste metrics. */
     fun recordHeadPrefetch(url: String, bytes: Long) = Unit
     /** A page of Shorts for the swipe feed (account feed first, search fallback). */
@@ -55,6 +62,16 @@ interface MediaRepository {
     fun canExtract(url: String): Boolean
     /** VIDEO/CHANNEL/PLAYLIST when the URL is a supported page, null otherwise. */
     fun linkKind(url: String): com.vidgrab.app.core.model.ItemKind?
+}
+
+/**
+ * Warms the playback cache with the first bytes of [url]'s Auto stream, so a tap
+ * starts from disk. Implemented in the app module (it needs the player); list
+ * screens use it for the small mobile-data head. Returns bytes downloaded.
+ * Cancellable: cancelling the calling coroutine stops the download.
+ */
+interface StreamHeadPrefetcher {
+    suspend fun prefetchHead(url: String, videoBytes: Long, audioBytes: Long): Long
 }
 
 interface LibraryRepository {

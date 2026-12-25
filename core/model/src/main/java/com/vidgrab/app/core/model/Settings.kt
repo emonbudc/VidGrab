@@ -82,6 +82,13 @@ data class AppSettings(
     val autoplayNext: Boolean = true,
     /** Prefetch the next videos so autoplay/tap-next/swipe starts with no gap. */
     val prefetchMode: PrefetchMode = PrefetchMode.WIFI_ONLY,
+    /**
+     * Also prefetch a small (256 KB) stream head for the top visible list video
+     * on mobile data. Off by default so mobile data is never spent on speculation
+     * unasked; only applies when [prefetchMode] is [PrefetchMode.ALL_NETWORKS],
+     * and a metered connection / Data Saver still blocks it.
+     */
+    val mobileHeadPrefetch: Boolean = false,
     /** Preferred caption language tag; blank follows the device language. */
     val subtitleLanguage: String = "",
     /** Save the preferred caption track beside downloaded videos. */

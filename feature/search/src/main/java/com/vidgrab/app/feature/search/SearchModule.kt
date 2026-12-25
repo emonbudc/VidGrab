@@ -5,5 +5,5 @@ import org.koin.dsl.module
 
 val searchModule = module {
     viewModel { SearchViewModel(get(), get()) }
-    viewModel { SearchResultsViewModel(get()) }
+    viewModel { SearchResultsViewModel(get(), get(), get()) }
 }

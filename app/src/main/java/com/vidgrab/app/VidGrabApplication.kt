@@ -42,6 +42,24 @@ class VidGrabApplication : Application(), SingletonImageLoader.Factory {
         }
         get<DownloadManager>().start()
         appScope.launch {
+            // Phase 3: warm DNS + pooled TLS connections for YouTube/thumbnail
+            // hosts so the first extraction/play skips the handshake. Gated by
+            // the prefetch setting — Off never warms, Wi-Fi only waits for
+            // Wi-Fi — so mobile data is not spent unasked.
+            val mode = get<SettingsRepository>().current().prefetchMode
+            val allowed = when (mode) {
+                com.vidgrab.app.core.model.PrefetchMode.OFF -> false
+                com.vidgrab.app.core.model.PrefetchMode.WIFI_ONLY ->
+                    get<com.vidgrab.app.core.data.MediaRepository>().isOnWifi()
+                com.vidgrab.app.core.model.PrefetchMode.ALL_NETWORKS -> true
+            }
+            if (allowed) {
+                val warmer = get<com.vidgrab.app.core.extractor.ConnectionWarmer>()
+                warmer.warmDns()
+                warmer.warmConnections()
+            }
+        }
+        appScope.launch {
             // Respect Settings → Privacy (crash reports + anonymous usage).
             val analytics = get<Analytics>()
             get<SettingsRepository>().settings.map { it.analyticsEnabled }.distinctUntilChanged().collect(analytics::setEnabled)

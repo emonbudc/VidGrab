@@ -69,7 +69,8 @@ class VideoViewModel(
      * steps down (720 → 480 → 360) and playback resumes at the same position on the lighter
      * stream, instead of buffering at a bitrate the network cannot sustain.
      */
-    private var autoCap = 720
+    // 480 until bandwidth is measured / earned by a clean watch (see startCapForBandwidth).
+    private var autoCap = 480
     private var wasBuffering = false
     private var hasPlayed = false
     private var lastStepDownAtMs = 0L
@@ -313,7 +314,7 @@ class VideoViewModel(
         val details = runCatching { media.details(url) }.getOrNull() ?: return
         val cap = PlaybackTuning.startCapForBandwidth(player.estimatedBitrateBps())
         val option = PlaybackTuning.chooseAutoOption(
-            details.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
+            details.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1,
         )
         val uri = option?.url ?: details.playbackUrl ?: return
         val bytes = runCatching {
@@ -547,15 +548,15 @@ class VideoViewModel(
         val item = d.item
         val hardwareVp9 = com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9
         val chosen = _quality.value.removeSuffix("p").toIntOrNull()?.let { h ->
-            PlaybackTuning.chooseAutoOption(d.options, h, hardwareVp9)
+            PlaybackTuning.chooseAutoOption(d.options, h, hardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1)
                 ?.takeIf { it.height == h }
         }
         // Auto: lightest stream at the highest height the cap allows (VP9/muxed/low-fps
         // first — see PlaybackTuning.chooseAutoOption); above-cap only when nothing fits.
         val hd = chosen
-            ?: PlaybackTuning.chooseAutoOption(d.options, autoCap, hardwareVp9)
+            ?: PlaybackTuning.chooseAutoOption(d.options, autoCap, hardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1)
             ?: if (autoCap >= 720) {
-                PlaybackTuning.chooseAutoOption(d.options, Int.MAX_VALUE, hardwareVp9)
+                PlaybackTuning.chooseAutoOption(d.options, Int.MAX_VALUE, hardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1)
             } else {
                 null
             }
@@ -603,7 +604,7 @@ class VideoViewModel(
     fun autoLabel(): String {
         val d = (details.value as? LoadState.Success)?.data ?: return AUTO
         val h = PlaybackTuning.chooseAutoOption(
-            d.options, autoCap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9,
+            d.options, autoCap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1,
         )?.height
         return if (h != null) "$AUTO (${h}p)" else AUTO
     }

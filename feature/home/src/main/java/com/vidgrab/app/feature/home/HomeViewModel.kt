@@ -36,7 +36,17 @@ class HomeViewModel(
     private val history: SearchHistoryRepository,
     private val playHistory: PlaybackHistoryRepository,
     private val downloads: com.vidgrab.app.core.download.DownloadManager,
+    media: com.vidgrab.app.core.data.MediaRepository,
+    settings: com.vidgrab.app.core.data.SettingsRepository,
+    headPrefetcher: com.vidgrab.app.core.data.StreamHeadPrefetcher,
 ) : ViewModel() {
+    private val listPrefetch = com.vidgrab.app.core.data.ListPrefetchController(
+        media, settings, headPrefetcher, viewModelScope,
+    )
+
+    /** Top visible feed items, top first: warms their details before the tap. */
+    fun onVisibleItems(items: List<MediaItem>) = listPrefetch.onVisible(items)
+
     private var feedLoadedAt = 0L
     private var feedRequest = 0
     private val feedServed = linkedSetOf<String>()

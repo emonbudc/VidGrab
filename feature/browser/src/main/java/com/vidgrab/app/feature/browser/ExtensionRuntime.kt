@@ -45,6 +45,8 @@ object ExtensionRuntime {
     private val dynamicRules = mutableMapOf<String, List<DnrRule>>()
     /** Blocking webRequest URL patterns per extension. */
     private val webRequestPatterns = mutableMapOf<String, List<String>>()
+    /** Guards [dynamicRules]/[webRequestPatterns] writes against index rebuilds. */
+    private val ruleLock = Any()
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -140,26 +142,133 @@ object ExtensionRuntime {
 
     // ---- Phase 3: network decisions (called on the network thread) ----
 
-    /** True = block, false = explicitly allow (beats Shields), null = no opinion. */
-    fun networkDecision(url: String, pageHost: String?): Boolean? {
+    /**
+     * Host-indexed view of every enabled extension's network rules.
+     * Rules that can only match one host family (requestDomains, a
+     * `||host^`/`||host/…` urlFilter, a host-scoped webRequest pattern)
+     * sit under that host; everything else is unindexed and is
+     * checked for every request, exactly as before. A media segment to
+     * an unrelated CDN therefore costs a few set lookups instead of a
+     * scan of every rule an ad-blocker installed — while a rule that
+     * really does target that host still blocks/allows it.
+     */
+    private class RuleIndex(
+        /** The exact rule lists this index was built from (identity-checked). */
+        val sources: List<RuleSource>,
+        val byHost: Map<String, List<DnrRule>>,
+        val patternsByHost: Map<String, List<String>>,
+        val unindexed: List<DnrRule>,
+        val unindexedPatterns: List<String>,
+    )
+
+    private class RuleSource(
+        val extId: String,
+        val staticRules: List<DnrRule>,
+        val dynamicRules: List<DnrRule>?,
+        val patterns: List<String>?,
+    )
+
+    @Volatile private var ruleIndex: RuleIndex? = null
+
+    /** Index for the currently enabled extensions, rebuilt only when a rule list changes. */
+    private fun currentIndex(): RuleIndex? {
         val enabled = Extensions.list.value.filter { it.enabled }
         if (enabled.isEmpty()) return null
-        var best: Pair<Int, Boolean>? = null // priority to block?
-        enabled.forEach { ext ->
-            (ext.dnrRules + dynamicRules[ext.id].orEmpty()).forEach { rule ->
-                if (rule.matches(url, pageHost)) {
-                    val block = rule.action == "block"
-                    val cur = best
-                    if (cur == null || rule.priority > cur.first ||
-                        (rule.priority == cur.first && !block)
-                    ) best = rule.priority to block
+        ruleIndex?.let { cached ->
+            if (cached.sources.size == enabled.size &&
+                cached.sources.zip(enabled).all { (src, ext) ->
+                    src.extId == ext.id && src.staticRules === ext.dnrRules &&
+                        src.dynamicRules === dynamicRules[ext.id] &&
+                        src.patterns === webRequestPatterns[ext.id]
+                }
+            ) return cached
+        }
+        synchronized(ruleLock) {
+            // Re-read inside the lock so a concurrent updateDnr is not lost.
+            val sources = enabled.map { ext ->
+                RuleSource(ext.id, ext.dnrRules, dynamicRules[ext.id], webRequestPatterns[ext.id])
+            }
+            ruleIndex?.let { cached ->
+                if (cached.sources.size == sources.size &&
+                    cached.sources.zip(sources).all { (a, b) ->
+                        a.extId == b.extId && a.staticRules === b.staticRules &&
+                            a.dynamicRules === b.dynamicRules && a.patterns === b.patterns
+                    }
+                ) return cached
+            }
+            val byHost = mutableMapOf<String, MutableList<DnrRule>>()
+            val patternsByHost = mutableMapOf<String, MutableList<String>>()
+            val unindexed = mutableListOf<DnrRule>()
+            val unindexedPatterns = mutableListOf<String>()
+            sources.forEach { src ->
+                (src.staticRules + src.dynamicRules.orEmpty()).forEach { rule ->
+                    val hosts = rule.indexHosts()
+                    if (hosts == null) unindexed += rule
+                    else hosts.forEach { byHost.getOrPut(it) { mutableListOf() } += rule }
+                }
+                src.patterns.orEmpty().forEach { pattern ->
+                    val host = patternIndexHost(pattern)
+                    if (host == null) unindexedPatterns += pattern
+                    else patternsByHost.getOrPut(host) { mutableListOf() } += pattern
                 }
             }
-            webRequestPatterns[ext.id].orEmpty().forEach { pattern ->
-                if (Extensions.matchesPattern(pattern, url)) {
-                    val cur = best
-                    if (cur == null || cur.first < 1) best = 1 to true
-                }
+            return RuleIndex(sources, byHost, patternsByHost, unindexed, unindexedPatterns)
+                .also { ruleIndex = it }
+        }
+    }
+
+    /** Host a webRequest match pattern is scoped to, or null when it can match any host. */
+    private fun patternIndexHost(pattern: String): String? {
+        val rest = pattern.substringAfter("://", "")
+        if (rest.isEmpty()) return null // <all_urls> and glob fallbacks
+        val host = rest.substringBefore('/').lowercase()
+        return when {
+            host.isEmpty() || host == "*" -> null
+            host.startsWith("*.") && '*' !in host.drop(2) -> host.drop(2)
+            '*' in host -> null
+            else -> host
+        }
+    }
+
+    /**
+     * True = block, false = explicitly allow (beats Shields), null = no opinion.
+     * [requestHost] lets the caller pass the host it already parsed.
+     */
+    fun networkDecision(url: String, pageHost: String?, requestHost: String? = null): Boolean? {
+        val index = currentIndex() ?: return null
+        val host = (requestHost ?: runCatching { java.net.URI(url).host }.getOrNull())
+            ?.lowercase()
+        val page = pageHost?.lowercase()
+        var best: Pair<Int, Boolean>? = null // priority to block?
+        fun consider(rule: DnrRule) {
+            if (rule.matches(url, page, host)) {
+                val block = rule.action == "block"
+                val cur = best
+                if (cur == null || rule.priority > cur.first ||
+                    (rule.priority == cur.first && !block)
+                ) best = rule.priority to block
+            }
+        }
+        fun considerPattern(pattern: String) {
+            if (Extensions.matchesPattern(pattern, url)) {
+                val cur = best
+                if (cur == null || cur.first < 1) best = 1 to true
+            }
+        }
+        index.unindexed.forEach(::consider)
+        index.unindexedPatterns.forEach(::considerPattern)
+        if (host != null && (index.byHost.isNotEmpty() || index.patternsByHost.isNotEmpty())) {
+            // Indexed rules live under a parent domain of the request host.
+            // The same rule can sit under two suffixes (requestDomains
+            // listing both) — evaluate it once.
+            val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<DnrRule, Boolean>())
+            var suffix = host
+            while (true) {
+                index.byHost[suffix]?.forEach { if (seen.add(it)) consider(it) }
+                index.patternsByHost[suffix]?.forEach(::considerPattern)
+                val dot = suffix.indexOf('.')
+                if (dot < 0) break
+                suffix = suffix.substring(dot + 1)
             }
         }
         return best?.second
@@ -191,7 +300,9 @@ object ExtensionRuntime {
             val condition = o.optJSONObject("condition") ?: JSONObject()
             fun strings(key: String): List<String> {
                 val a = condition.optJSONArray(key) ?: return emptyList()
-                return (0 until a.length()).map { a.getString(it) }
+                // Domain lists are compared against lower-case hosts on the
+                // network thread; normalise once here instead of per request.
+                return (0 until a.length()).map { a.getString(it).lowercase() }
             }
             DnrRule(
                 priority = o.optInt("priority", 1),
@@ -256,7 +367,7 @@ object ExtensionRuntime {
         }
 
         @JavascriptInterface fun updateDnr(extId: String, rulesJson: String) {
-            dynamicRules[extId] = parseDnrRules(rulesJson)
+            synchronized(ruleLock) { dynamicRules[extId] = parseDnrRules(rulesJson) }
             persist("dnr:$extId", rulesJson)
         }
 
@@ -268,8 +379,11 @@ object ExtensionRuntime {
             val patterns = runCatching {
                 JSONArray(patternsJson).let { a -> (0 until a.length()).map { a.getString(it) } }
             }.getOrDefault(emptyList())
-            webRequestPatterns[extId] = (webRequestPatterns[extId].orEmpty() + patterns).distinct()
-            persist("webreq:$extId", JSONArray(webRequestPatterns[extId]).toString())
+            val merged = synchronized(ruleLock) {
+                (webRequestPatterns[extId].orEmpty() + patterns).distinct()
+                    .also { webRequestPatterns[extId] = it }
+            }
+            persist("webreq:$extId", JSONArray(merged).toString())
         }
 
         @JavascriptInterface fun alarm(extId: String, name: String, delayMs: Long, periodMs: Long) {
@@ -351,21 +465,66 @@ data class DnrRule(
     val requestDomains: List<String> = emptyList(),
     val excludedRequestDomains: List<String> = emptyList(),
 ) {
-    fun matches(url: String, pageHost: String?): Boolean {
+    fun matches(url: String, pageHost: String?): Boolean =
+        matches(url, pageHost?.lowercase(), runCatching { java.net.URI(url).host?.lowercase() }.getOrNull())
+
+    /**
+     * [matches] with hosts already parsed/lower-cased by the caller, so a
+     * request checked against many rules pays for one URI parse, not one
+     * per rule. Domain lists are lower-case (see parseDnrRules).
+     */
+    fun matches(url: String, pageHost: String?, host: String?): Boolean {
         if (action != "block" && action != "allow" && action != "allowAllRequests") return false
-        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return false
+        if (host == null) return false
         fun domainMatch(list: List<String>, h: String?) =
-            h != null && list.any { h == it.lowercase() || h.endsWith(".${it.lowercase()}") }
-        if (domains.isNotEmpty() && !domainMatch(domains, pageHost?.lowercase())) return false
-        if (domainMatch(excludedDomains, pageHost?.lowercase())) return false
+            h != null && list.any { d ->
+                h == d || (h.length > d.length && h.endsWith(d) && h[h.length - d.length - 1] == '.')
+            }
+        if (domains.isNotEmpty() && !domainMatch(domains, pageHost)) return false
+        if (domainMatch(excludedDomains, pageHost)) return false
         if (requestDomains.isNotEmpty() && !domainMatch(requestDomains, host)) return false
         if (domainMatch(excludedRequestDomains, host)) return false
-        regexFilter?.let { return runCatching { Regex(it).containsMatchIn(url) }.getOrDefault(false) }
+        regexFilter?.let { return runCatching { compiled(it).containsMatchIn(url) }.getOrDefault(false) }
         urlFilter?.let { return urlFilterMatches(it, url) }
         return true
     }
 
+    /**
+     * Host families this rule can possibly match, for the network index,
+     * or null when it could match any host and must always be checked.
+     * Conservative on purpose: anything not provably host-scoped (regex
+     * filters, bare `||host` with no separator, wildcards in the host)
+     * stays unindexed so matching behaviour is unchanged.
+     */
+    fun indexHosts(): List<String>? {
+        if (requestDomains.isNotEmpty()) return requestDomains
+        val filter = urlFilter ?: return null
+        if (regexFilter != null || !filter.startsWith("||")) return null
+        val rest = filter.drop(2)
+        val end = rest.indexOfFirst { it == '^' || it == '/' || it == '|' }
+        if (end <= 0) return null
+        val host = rest.substring(0, end).lowercase()
+        if (!host.all { it.isLetterOrDigit() || it == '-' || it == '.' } || '.' !in host) return null
+        return listOf(host)
+    }
+
     companion object {
+        /**
+         * Compiled rule patterns. Compiling a Regex per rule per request
+         * was the real cost of a large ad-block ruleset; the pattern set
+         * is fixed between rule updates, so cache it (bounded, cleared
+         * wholesale when full — a rebuild is only a recompile).
+         */
+        private val compiledCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
+        private fun compiled(pattern: String, ignoreCase: Boolean = false): Regex {
+            val key = if (ignoreCase) "i:$pattern" else pattern
+            compiledCache[key]?.let { return it }
+            if (compiledCache.size > 1024) compiledCache.clear()
+            val regex = if (ignoreCase) Regex(pattern, RegexOption.IGNORE_CASE) else Regex(pattern)
+            return compiledCache.putIfAbsent(key, regex) ?: regex
+        }
+
         /** Chrome urlFilter syntax: * wildcard, ^ separator, | / || anchors. */
         fun urlFilterMatches(filter: String, url: String): Boolean {
             var pattern = filter
@@ -379,7 +538,7 @@ data class DnrRule(
             val body = pattern.split('*').joinToString(".*") { part ->
                 part.split('^').joinToString("[^a-zA-Z0-9_\\-.%]") { Regex.escape(it) }
             }
-            return runCatching { Regex(prefix + body + suffix, RegexOption.IGNORE_CASE).containsMatchIn(url) }
+            return runCatching { compiled(prefix + body + suffix, ignoreCase = true).containsMatchIn(url) }
                 .getOrDefault(false)
         }
     }
