@@ -56,6 +56,7 @@ data class SubtitleTrack(
 }
 
 /** One downloadable choice shown in the "Download video as" sheet. */
+@Serializable
 data class DownloadOption(
     val id: String,
     val kind: FormatKind,
@@ -84,6 +85,7 @@ data class DownloadOption(
     val totalSize get() = if (sizeBytes < 0) -1 else sizeBytes + audioSizeBytes.coerceAtLeast(0)
 }
 
+@Serializable
 data class VideoDetails(
     val item: MediaItem,
     val description: String,

@@ -7,9 +7,11 @@ import java.util.concurrent.TimeUnit
 
 val extractorModule = module {
     single {
+        // Phase 1 speed: extraction is the dominant tap-to-frame cost, so a dead
+        // connection must fail (and fall back) in seconds, not half a minute.
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }

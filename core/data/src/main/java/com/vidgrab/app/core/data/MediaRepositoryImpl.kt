@@ -14,6 +14,16 @@ import com.vidgrab.app.core.model.SearchFilter
 import com.vidgrab.app.core.model.StreamProtocol
 import com.vidgrab.app.core.model.VideoDetails
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.security.MessageDigest
 
 internal class MediaRepositoryImpl(
     private val extractor: MediaExtractor,
@@ -65,13 +75,100 @@ internal class MediaRepositoryImpl(
         "${com.vidgrab.app.core.common.Urls.canonicalVideoKey(url)}#${BrowserSession.sessionKey(url)}"
 
     override fun invalidateDetails(url: String) {
-        detailsCache.remove(cacheKeyFor(url))
+        val key = cacheKeyFor(url)
+        detailsCache.remove(key)
+        // A refused stream (403/expired) must not be resurrected from disk on
+        // the next play: invalidation drops both layers, recovery re-extracts.
+        runCatching { diskFile(key)?.delete() }
     }
+
+    // --- On-disk details cache (Phase 1): stream URLs survive an app restart
+    // while their signed expiry allows, so a replay is instant instead of a
+    // fresh ~2.5s extraction. Headers are never written (they can carry
+    // cookies); a stream that needed them fails over to re-extraction on 403.
+    private val diskJson = Json { ignoreUnknownKeys = true }
+    private val diskScope = CoroutineScope(Dispatchers.IO)
+
+    private fun diskDir(): File? = context?.cacheDir?.let { File(it, "details-cache") }
+
+    private fun diskFile(cacheKey: String): File? {
+        val dir = diskDir() ?: return null
+        val name = MessageDigest.getInstance("SHA-256")
+            .digest(cacheKey.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$name.json")
+    }
+
+    private fun VideoDetails.streamUrls(): List<String?> =
+        listOf(playbackUrl, audioPlaybackUrl, hlsUrl, dashUrl) +
+            options.flatMap { listOf(it.url, it.audioUrl) }
+
+    private suspend fun readDiskDetails(cacheKey: String, now: Long): Pair<Long, VideoDetails>? {
+        val file = diskFile(cacheKey) ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                if (!file.isFile) return@withContext null
+                val entry = diskJson.decodeFromString<DiskEntry>(file.readText())
+                val d = entry.details
+                if (!d.hasPlayableStream() ||
+                    !com.vidgrab.app.core.common.DetailsCachePolicy.isFresh(entry.storedAt, d.streamUrls(), now)
+                ) {
+                    file.delete()
+                    null
+                } else {
+                    // Memory timestamp capped so its 30-min TTL never
+                    // outlives the signed URLs it is serving.
+                    val expiry = com.vidgrab.app.core.common.DetailsCachePolicy
+                        .earliestExpiryMs(d.streamUrls())
+                    val memoryAt = if (expiry == null) now else minOf(
+                        now,
+                        expiry - com.vidgrab.app.core.common.DetailsCachePolicy.EXPIRY_MARGIN_MS - CACHE_MS,
+                    )
+                    memoryAt to d
+                }
+            }.getOrNull()
+        }
+    }
+
+    /** Fire-and-forget: writing the entry must never delay the play it came from. */
+    private fun writeDiskDetails(cacheKey: String, details: VideoDetails, now: Long) {
+        if (!details.hasPlayableStream()) return
+        val file = diskFile(cacheKey) ?: return
+        diskScope.launch {
+            runCatching {
+                file.parentFile?.mkdirs()
+                val entry = DiskEntry(now, details.copy(headers = emptyMap()))
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeText(diskJson.encodeToString(entry))
+                if (!tmp.renameTo(file)) {
+                    file.writeText(diskJson.encodeToString(entry))
+                    tmp.delete()
+                }
+                pruneDiskCache()
+            }
+        }
+    }
+
+    private fun pruneDiskCache() {
+        val files = diskDir()?.listFiles()?.filter { it.isFile } ?: return
+        val cutoff = System.currentTimeMillis() - com.vidgrab.app.core.common.DetailsCachePolicy.DISK_MAX_AGE_MS
+        files.filter { it.lastModified() < cutoff }.forEach { it.delete() }
+        files.filter { it.exists() }
+            .sortedByDescending { it.lastModified() }
+            .drop(DISK_MAX_ENTRIES)
+            .forEach { it.delete() }
+    }
+
+    @Serializable
+    private data class DiskEntry(val storedAt: Long, val details: VideoDetails)
 
     // The fast path always leads (v1.3.4 behaviour). v1.3.5 remembered a
     // yt-dlp win and let it lead next time, making every later play wait on
     // the slow extractor first — part of the infinite-loading regression.
-    // yt-dlp now only joins on genuine delay (4s) or failure/403.
+    // yt-dlp joins on genuine delay (1s, Phase 1) or failure/403. Measured
+    // median extraction is ~2.5s, so the hedge now starts on most cold
+    // plays; the loser is cancelled and never joined (see hedgedRace), and
+    // the timings screen shows whether yt-dlp wins often enough to keep it.
     private fun preferredPath(): com.vidgrab.app.core.common.ExtractionPath =
         com.vidgrab.app.core.common.ExtractionPath.PRIMARY
 
@@ -84,7 +181,10 @@ internal class MediaRepositoryImpl(
     override suspend fun details(url: String, forceRefresh: Boolean, hedge: Boolean): VideoDetails {
         val now = System.currentTimeMillis()
         val cacheKey = cacheKeyFor(url)
-        if (forceRefresh) detailsCache.remove(cacheKey)
+        if (forceRefresh) {
+            detailsCache.remove(cacheKey)
+            runCatching { diskFile(cacheKey)?.delete() }
+        }
         sweepPrefetchWaste(now)
         if (!forceRefresh) detailsCache.get(cacheKey)?.let { (at, d) ->
             if (now - at < CACHE_MS) {
@@ -103,10 +203,15 @@ internal class MediaRepositoryImpl(
                 return d
             }
         }
+        if (!forceRefresh) readDiskDetails(cacheKey, now)?.let { (storedAt, d) ->
+            detailsCache.put(cacheKey, storedAt to d)
+            com.vidgrab.app.core.common.PlaybackTiming.lastPath = "disk-cache"
+            return d
+        }
         val details = if (hedge && universal != null && BrowserSession.isYouTubeHost(url)) {
             // Hedged parallel extraction (owner's design): the fast path starts
             // alone; yt-dlp joins only if no playable link arrived within
-            // 800ms or the first path failed/was refused. First playable wins,
+            // 1s or the first path failed/was refused. First playable wins,
             // the loser is cancelled, and the winner leads next time. A normal
             // fast play still costs exactly one request.
             val result = com.vidgrab.app.core.common.hedgedRace(
@@ -129,7 +234,10 @@ internal class MediaRepositoryImpl(
             extractor.details(url)
         }
         return details.copy(related = details.related.distinctBy { i -> i.url })
-            .also { detailsCache.put(cacheKey, now to it) }
+            .also {
+                detailsCache.put(cacheKey, now to it)
+                writeDiskDetails(cacheKey, it, now)
+            }
     }
 
     override suspend fun prefetchDetails(
@@ -370,7 +478,8 @@ internal class MediaRepositoryImpl(
         const val CACHE_MS = 30 * 60 * 1000L
         const val SHORTS_PAGE_MIN = 10
         const val RELATED_PAGE_MIN = 10
-        const val HEDGE_DELAY_MS = 4_000L
+        const val HEDGE_DELAY_MS = 1_000L
+        const val DISK_MAX_ENTRIES = 50
         const val PREFS = "vidgrab_extraction"
         const val KEY_PREFERRED_PATH = "preferred_path"
         val SHORTS_QUERIES = listOf("#shorts", "funny shorts", "viral shorts", "bangla shorts")

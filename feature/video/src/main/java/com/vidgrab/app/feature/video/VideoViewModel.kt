@@ -87,6 +87,8 @@ class VideoViewModel(
     private var prefetchJob: Job? = null
     /** URLs already prefetched from this page, so the account list doesn't redo the same up-next. */
     private val prefetchedUrls = mutableSetOf<String>()
+    /** Pending prefetch candidates (url to current-page item url), drained in order by one worker. */
+    private val prefetchQueue = ArrayDeque<Pair<String, String?>>()
     /** Whether this video is in Watch later. One flow for the screen's lifetime, following the loaded URL. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val savedFlow: StateFlow<Boolean> = pageUrl.flatMapLatest { u -> if (u == null) flowOf(false) else savedVideos.isSaved(u) }
@@ -168,7 +170,9 @@ class VideoViewModel(
             com.vidgrab.app.core.common.PlaybackCounters.markSwitchStart()
             com.vidgrab.app.core.common.PlaybackTiming.begin(if (media.isOnWifi()) "wifi" else "mobile")
             prefetchJob?.cancel()
+            prefetchQueue.clear()
             prefetchedUrls.clear()
+            relatedJob?.cancel()
             relatedMoreJob?.cancel()
             relatedCursor = null
             _relatedMore.value = RelatedMore()
@@ -200,10 +204,14 @@ class VideoViewModel(
                 recoverFromError()
                 return@launch
             }
-            _details.value = r
             if (r is LoadState.Success) {
-                // The video's own URL, not the link it was opened from (youtu.be/…?si=…), so it matches what was saved.
-                pageUrl.value = r.data.item.url
+                // Playable-first: the stream URL is in hand, so the player
+                // loads before the page state (related list, quality menu,
+                // subtitles) is published and composed. NewPipe's StreamInfo
+                // is one monolithic call, so extraction itself cannot hand
+                // over a URL earlier; everything after it must not queue
+                // ahead of the first segment. Related/prefetch follow behind
+                // the healthy-buffer gate below.
                 val playing = player.state.value.current?.id == "web:" + r.data.item.url
                 if (resumeAt != null && playing) {
                     play(r.data, audioOnly = player.state.value.audioOnly, at = resumeAt)
@@ -211,21 +219,29 @@ class VideoViewModel(
                     // Coming back from the mini player: this video is already playing (maybe in listen mode); keep it going.
                     play(r.data, audioOnly = false)
                 }
+                _details.value = r
+                // The video's own URL, not the link it was opened from (youtu.be/…?si=…), so it matches what was saved.
+                pageUrl.value = r.data.item.url
                 loadRelated(target)
                 prefetchRelated(r.data)
                 // No related at all (e.g. yt-dlp won the hedge): seed expansion
-                // from this video itself fills Up next instead of leaving it empty.
-                if (r.data.related.isEmpty()) loadMoreRelated()
+                // from this video itself fills Up next instead of leaving it
+                // empty — gated like the rest, it is extraction work too.
+                if (r.data.related.isEmpty()) loadMoreRelated(gated = true)
+            } else {
+                _details.value = r
             }
         }
     }
 
     /**
-     * Prefetch, in priority order: the up-next video's extraction right after the current
-     * one loads (owner's call: immediately, not near the end), then — once the current
-     * buffer is healthy, so prefetch never steals its network — the head of the up-next
-     * stream into the disk cache, then the next two related extractions. Leaving the page
-     * or opening another video cancels the whole chain.
+     * Prefetch, in priority order, but only behind a healthy buffer (Phase 1):
+     * up-next extraction used to start the moment the current video loaded and
+     * share its first segments' network. Now nothing prefetches until playback
+     * is running with >=5s buffered ahead (or the whole short video is in).
+     * Candidates queue into one worker, so the account-related merge appending
+     * more candidates can no longer cancel the up-next chain mid-gate.
+     * Leaving the page or opening another video cancels the whole chain.
      */
     private fun prefetchRelated(d: VideoDetails) = prefetchUrls(d.related, d.item.url)
 
@@ -235,42 +251,61 @@ class VideoViewModel(
         val candidates = related.filter { it.kind == ItemKind.VIDEO && !it.isLive }
             .map { it.url }
             .filter { prefetchedUrls.add(it) }
+            .take(3)
         if (candidates.isEmpty()) return
-        val upNext = candidates.first()
-        val rest = candidates.drop(1).take(2)
-        prefetchJob?.cancel()
+        candidates.forEach { prefetchQueue.addLast(it to currentUrl) }
+        if (prefetchJob?.isActive == true) return
         prefetchJob = viewModelScope.launch {
-            try {
-            media.prefetchDetails(listOf(upNext), mode)
-            // Stream head only on Wi-Fi (even in all-networks mode details may use mobile,
-            // head bytes may not), and only while this page's video is still the current one.
-            if (media.isOnWifi() && waitForHealthyBuffer(currentUrl)) {
-                prefetchStreamHead(upNext)
-            }
-            if (rest.isNotEmpty()) media.prefetchDetails(rest, mode)
-            } catch (cancelled: CancellationException) {
-                // A newer list superseded this chain; let its items be scheduled again.
-                prefetchedUrls.removeAll(rest.toSet())
-                throw cancelled
+            var firstInDrain = true
+            while (prefetchQueue.isNotEmpty()) {
+                val (next, current) = prefetchQueue.removeFirst()
+                if (!waitForHealthyBuffer(current, minAheadMs = 5_000, timeoutMs = 45_000)) {
+                    // Page moved on or buffer never got healthy: drop the
+                    // rest too, and let a future page schedule them again.
+                    prefetchedUrls.remove(next)
+                    while (prefetchQueue.isNotEmpty()) {
+                        prefetchedUrls.remove(prefetchQueue.removeFirst().first)
+                    }
+                    break
+                }
+                media.prefetchDetails(listOf(next), mode)
+                // Stream head only on Wi-Fi (even in all-networks mode details may use mobile,
+                // head bytes may not), for the up-next only, behind a deeper buffer.
+                if (firstInDrain && media.isOnWifi() &&
+                    waitForHealthyBuffer(current, minAheadMs = 10_000, timeoutMs = 45_000)
+                ) {
+                    prefetchStreamHead(next)
+                }
+                firstInDrain = false
             }
         }
     }
 
-    /** Waits until playback has a healthy buffer ahead; false when the page moved on. */
-    private suspend fun waitForHealthyBuffer(currentUrl: String?): Boolean {
+    /**
+     * Waits until playback has [minAheadMs] buffered ahead (first frame is
+     * long past by then); false when the page moved on. On timeout returns
+     * [proceedOnTimeout]: prefetch gives up, the related list still loads
+     * (it is page content, not speculation) once first segments had their
+     * chance — or at once when playback ended/errored and competes no more.
+     */
+    private suspend fun waitForHealthyBuffer(
+        currentUrl: String?,
+        minAheadMs: Long = 10_000,
+        timeoutMs: Long = 45_000,
+        proceedOnTimeout: Boolean = false,
+    ): Boolean {
         var waited = 0L
-        while (waited < 45_000) {
+        while (waited < timeoutMs) {
             val state = player.state.value
             if (currentUrl != null && state.current?.id != "web:" + currentUrl) return false
-            if (state.error != null) return false
-            if (state.ended) return false
+            if (state.error != null || state.ended) return proceedOnTimeout
             val ahead = player.bufferedAheadMs()
             val remaining = if (state.durationMs > 0) state.durationMs - state.positionMs else Long.MAX_VALUE
-            if (!state.isBuffering && (ahead >= 10_000 || ahead >= remaining - 1_000)) return true
+            if (!state.isBuffering && (ahead >= minAheadMs || ahead >= remaining - 1_000)) return true
             delay(500)
             waited += 500
         }
-        return false
+        return proceedOnTimeout
     }
 
     /** Downloads the head of the up-next Auto stream into the playback cache. */
@@ -291,9 +326,14 @@ class VideoViewModel(
     private fun loadRelated(target: String) {
         relatedJob?.cancel()
         relatedJob = viewModelScope.launch {
-            // Let the first segments win the network, but not for long: the
-            // account list merges in below without moving what's on screen.
-            delay(1_500)
+            // Healthy-buffer gate (was a flat 1.5s): the account related
+            // fetch waits until playback has 5s buffered, so it never shares
+            // the first segments' network; 20s cap so the list still arrives
+            // on a slow link. It merges in below without moving the screen.
+            val itemUrl = (_details.value as? LoadState.Success)?.data?.item?.url
+            if (!waitForHealthyBuffer(itemUrl, minAheadMs = 5_000, timeoutMs = 20_000, proceedOnTimeout = true)) {
+                return@launch
+            }
             if (url != target) return@launch
             val page = try {
                 media.relatedPage(target)
@@ -307,7 +347,7 @@ class VideoViewModel(
             val related = page?.items.orEmpty()
             if (related.isEmpty()) {
                 // Signed out or continuation failed: seed expansion fills Up next.
-                if (data.related.isEmpty() && _relatedMore.value.items.isEmpty()) loadMoreRelated()
+                if (data.related.isEmpty() && _relatedMore.value.items.isEmpty()) loadMoreRelated(gated = true)
                 return@launch
             }
             relatedCursor = page?.nextPage
@@ -320,14 +360,30 @@ class VideoViewModel(
         }
     }
 
-    /** Appends the next related page; called as the list nears its end. Never just ends. */
-    fun loadMoreRelated() {
+    /**
+     * Appends the next related page; called as the list nears its end. Never
+     * just ends. [gated] is for the automatic first fill (seed expansion is
+     * extraction work and waits for a healthy buffer); a scroll-triggered
+     * call is the user asking, so it runs at once.
+     */
+    fun loadMoreRelated(gated: Boolean = false) {
         val target = url ?: return
         val state = _relatedMore.value
         if (state.loading || !state.hasMore) return
         val data = (_details.value as? LoadState.Success)?.data ?: return
         _relatedMore.update { it.copy(loading = true) }
         relatedMoreJob = viewModelScope.launch {
+            if (gated) {
+                val itemUrl = (_details.value as? LoadState.Success)?.data?.item?.url
+                if (!waitForHealthyBuffer(itemUrl, minAheadMs = 5_000, timeoutMs = 20_000, proceedOnTimeout = true)) {
+                    _relatedMore.update { it.copy(loading = false) }
+                    return@launch
+                }
+                if (url != target) {
+                    _relatedMore.update { it.copy(loading = false) }
+                    return@launch
+                }
+            }
             // Keep pulling until fresh items land: a duplicate-only page used
             // to end the scroll because the near-end trigger never re-fired.
             var fresh: List<MediaItem> = emptyList()
@@ -565,6 +621,7 @@ class VideoViewModel(
         // Leaving the page keeps the video in the mini player, like the downloaded player;
         // prefetch for a page nobody is on stops instead of eating network in the background.
         prefetchJob?.cancel()
+        prefetchQueue.clear()
         super.onCleared()
     }
 

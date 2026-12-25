@@ -46,19 +46,29 @@ object PlaybackTiming {
 
     @Synchronized
     fun extractionDone(path: String, ms: Long) {
-        current = (current ?: Record()).copy(path = path, extractionMs = ms)
+        // First extraction wins: a later recovery re-extract must not rewrite
+        // the tap's own numbers (it produced phantom extract->load gaps).
+        val c = current ?: return
+        if (c.extractionMs >= 0) return
+        current = c.copy(path = path, extractionMs = ms)
     }
 
     @Synchronized
     fun playerLoad() {
+        // Only the load that follows this tap's extraction counts. Quality
+        // step-downs, subtitle switches and recovery reloads call load()
+        // again seconds later and used to overwrite tap->load, faking a
+        // ~10s extract->load gap that never happened.
+        val c = current ?: return
+        if (tapAtMs == 0L || loadAtMs > 0 || c.extractionMs < 0) return
         loadAtMs = now()
-        if (tapAtMs > 0) current = (current ?: Record()).copy(tapToLoadMs = loadAtMs - tapAtMs)
+        current = c.copy(tapToLoadMs = loadAtMs - tapAtMs)
     }
 
     @Synchronized
     fun firstFrame(height: Int) {
         val c = current ?: return
-        if (c.tapToFirstFrameMs >= 0) return
+        if (loadAtMs == 0L || c.tapToFirstFrameMs >= 0) return
         val t = now()
         current = c.copy(
             loadToFirstFrameMs = if (loadAtMs > 0) t - loadAtMs else -1,
@@ -71,7 +81,7 @@ object PlaybackTiming {
     @Synchronized
     fun playing() {
         val c = current ?: return
-        if (c.tapToPlayingMs >= 0 || tapAtMs == 0L) return
+        if (loadAtMs == 0L || c.tapToPlayingMs >= 0 || tapAtMs == 0L) return
         current = c.copy(tapToPlayingMs = now() - tapAtMs)
         finish()
     }
