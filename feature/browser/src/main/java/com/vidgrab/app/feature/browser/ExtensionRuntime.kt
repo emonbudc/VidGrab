@@ -262,7 +262,7 @@ object ExtensionRuntime {
             // The same rule can sit under two suffixes (requestDomains
             // listing both) — evaluate it once.
             val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<DnrRule, Boolean>())
-            var suffix = host
+            var suffix: String = host
             while (true) {
                 index.byHost[suffix]?.forEach { if (seen.add(it)) consider(it) }
                 index.patternsByHost[suffix]?.forEach(::considerPattern)
