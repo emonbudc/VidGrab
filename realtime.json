@@ -1,0 +1,30 @@
+{
+  "generatedAt": "2026-12-26T18:20:39.266Z",
+  "propertyId": "properties/563305504",
+  "activeUsers30m": 0,
+  "downloads30m": 0,
+  "installs30m": 0,
+  "crashlytics": {
+    "pending": false,
+    "intervalDays": 7,
+    "summaryDays": 90,
+    "summary": {
+      "totalUsers": 107,
+      "totalSessions": 1283,
+      "events": 9,
+      "impactedUsers": 4,
+      "impactedSessions": 8,
+      "crashFreeUsersPercent": 96.26168,
+      "crashFreeSessionsPercent": 99.376465
+    },
+    "issueCount": 0,
+    "openIssues": 0,
+    "fatalIssues": 0,
+    "nonFatalIssues": 0,
+    "anrIssues": 0,
+    "eventCount": 0,
+    "affectedUsers": 0,
+    "issues": []
+  },
+  "pending": false
+}
