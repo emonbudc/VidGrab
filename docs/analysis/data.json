@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-30T10:42:13.622Z",
+  "generatedAt": "2026-12-31T10:50:48.332Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
-    "installs": 102,
-    "installUsers": 102,
-    "videoDownloads": 1476,
-    "videoDownloadUsers": 47,
-    "activeUsers28d": 48,
-    "sessions28d": 327,
+    "installs": 103,
+    "installUsers": 103,
+    "videoDownloads": 1488,
+    "videoDownloadUsers": 48,
+    "activeUsers28d": 49,
+    "sessions28d": 330,
     "crashFreeUsersRate": 0.9807692307692307,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-17",
-        "count": 9
-      },
       {
         "date": "2026-12-18",
         "count": 45
@@ -58,7 +54,7 @@
       },
       {
         "date": "2026-12-28",
-        "count": 5
+        "count": 7
       },
       {
         "date": "2026-12-29",
@@ -66,7 +62,11 @@
       },
       {
         "date": "2026-12-30",
-        "count": 14
+        "count": 22
+      },
+      {
+        "date": "2026-12-31",
+        "count": 2
       }
     ]
   },
@@ -75,29 +75,49 @@
     "intervalDays": 7,
     "summaryDays": 90,
     "summary": {
-      "totalUsers": 119,
-      "totalSessions": 1373,
-      "events": 9,
-      "impactedUsers": 4,
-      "impactedSessions": 8,
-      "crashFreeUsersPercent": 96.63866,
-      "crashFreeSessionsPercent": 99.417336
+      "totalUsers": 122,
+      "totalSessions": 1390,
+      "events": 10,
+      "impactedUsers": 5,
+      "impactedSessions": 9,
+      "crashFreeUsersPercent": 95.90164,
+      "crashFreeSessionsPercent": 99.35252
     },
-    "issueCount": 0,
-    "openIssues": 0,
-    "fatalIssues": 0,
+    "issueCount": 1,
+    "openIssues": 1,
+    "fatalIssues": 1,
     "nonFatalIssues": 0,
     "anrIssues": 0,
-    "eventCount": 0,
-    "affectedUsers": 0,
-    "issues": []
+    "eventCount": 1,
+    "affectedUsers": 1,
+    "issues": [
+      {
+        "id": "197f23db81b6cbd0285dd4bf29feccfc",
+        "title": "com.vidgrab.app.feature.browser.LoginScreenKt.LoginContent$lambda$13$3$0",
+        "subtitle": "java.lang.UnsatisfiedLinkError - dlopen failed: \"/data/app/com.android.chrome-1/base.apk!/lib/armeabi-v7a/libmonochrome.so\" is 32-bit instead of 64-bit",
+        "errorType": "FATAL",
+        "state": "OPEN",
+        "events": 1,
+        "users": 1,
+        "sessions": 1,
+        "firstSeen": null,
+        "lastSeen": null,
+        "version": "1.3.8",
+        "firstVersion": "1.3.8",
+        "signals": [
+          "SIGNAL_FRESH"
+        ],
+        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B35FE1B02B600012DED1772EA22E1F9_2303805885650091995",
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/197f23db81b6cbd0285dd4bf29feccfc?&time=1798109451000:1798714251000"
+      }
+    ]
   },
   "traffic": null,
   "github": {
     "releaseCount": 22,
-    "apkDownloads": 272,
-    "assetDownloads": 369,
+    "apkDownloads": 275,
+    "assetDownloads": 373,
     "latestTag": "v1.3.8",
-    "latestDownloads": 19
+    "latestDownloads": 22
   }
 }
