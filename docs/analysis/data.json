@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2026-12-31T10:50:48.332Z",
+  "generatedAt": "2027-01-01T11:00:24.606Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
-    "installs": 103,
-    "installUsers": 103,
-    "videoDownloads": 1488,
-    "videoDownloadUsers": 48,
-    "activeUsers28d": 49,
-    "sessions28d": 330,
-    "crashFreeUsersRate": 0.9807692307692307,
+    "installs": 106,
+    "installUsers": 106,
+    "videoDownloads": 1516,
+    "videoDownloadUsers": 49,
+    "activeUsers28d": 52,
+    "sessions28d": 344,
+    "crashFreeUsersRate": 0.962962962962963,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-18",
-        "count": 45
-      },
       {
         "date": "2026-12-19",
         "count": 223
@@ -66,7 +62,11 @@
       },
       {
         "date": "2026-12-31",
-        "count": 2
+        "count": 12
+      },
+      {
+        "date": "2027-01-01",
+        "count": 18
       }
     ]
   },
@@ -75,13 +75,13 @@
     "intervalDays": 7,
     "summaryDays": 90,
     "summary": {
-      "totalUsers": 122,
-      "totalSessions": 1390,
+      "totalUsers": 124,
+      "totalSessions": 1411,
       "events": 10,
       "impactedUsers": 5,
       "impactedSessions": 9,
-      "crashFreeUsersPercent": 95.90164,
-      "crashFreeSessionsPercent": 99.35252
+      "crashFreeUsersPercent": 95.96774,
+      "crashFreeSessionsPercent": 99.36215
     },
     "issueCount": 1,
     "openIssues": 1,
@@ -108,16 +108,16 @@
           "SIGNAL_FRESH"
         ],
         "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B35FE1B02B600012DED1772EA22E1F9_2303805885650091995",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/197f23db81b6cbd0285dd4bf29feccfc?&time=1798109451000:1798714251000"
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/197f23db81b6cbd0285dd4bf29feccfc?&time=1798196427000:1798801227000"
       }
     ]
   },
   "traffic": null,
   "github": {
     "releaseCount": 22,
-    "apkDownloads": 275,
-    "assetDownloads": 373,
+    "apkDownloads": 277,
+    "assetDownloads": 376,
     "latestTag": "v1.3.8",
-    "latestDownloads": 22
+    "latestDownloads": 24
   }
 }
