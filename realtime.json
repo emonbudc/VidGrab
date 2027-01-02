@@ -1,0 +1,50 @@
+{
+  "generatedAt": "2027-01-02T09:58:06.154Z",
+  "propertyId": "properties/563305504",
+  "activeUsers30m": 1,
+  "downloads30m": 2,
+  "installs30m": 0,
+  "crashlytics": {
+    "pending": false,
+    "intervalDays": 7,
+    "summaryDays": 90,
+    "summary": {
+      "totalUsers": 124,
+      "totalSessions": 1426,
+      "events": 10,
+      "impactedUsers": 5,
+      "impactedSessions": 9,
+      "crashFreeUsersPercent": 95.96774,
+      "crashFreeSessionsPercent": 99.368866
+    },
+    "issueCount": 1,
+    "openIssues": 1,
+    "fatalIssues": 1,
+    "nonFatalIssues": 0,
+    "anrIssues": 0,
+    "eventCount": 1,
+    "affectedUsers": 1,
+    "issues": [
+      {
+        "id": "197f23db81b6cbd0285dd4bf29feccfc",
+        "title": "com.vidgrab.app.feature.browser.LoginScreenKt.LoginContent$lambda$13$3$0",
+        "subtitle": "java.lang.UnsatisfiedLinkError - dlopen failed: \"/data/app/com.android.chrome-1/base.apk!/lib/armeabi-v7a/libmonochrome.so\" is 32-bit instead of 64-bit",
+        "errorType": "FATAL",
+        "state": "OPEN",
+        "events": 1,
+        "users": 1,
+        "sessions": 1,
+        "firstSeen": null,
+        "lastSeen": null,
+        "version": "1.3.8",
+        "firstVersion": "1.3.8",
+        "signals": [
+          "SIGNAL_FRESH"
+        ],
+        "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B35FE1B02B600012DED1772EA22E1F9_2303805885650091995",
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/197f23db81b6cbd0285dd4bf29feccfc?&time=1798279087000:1798883887000"
+      }
+    ]
+  },
+  "pending": false
+}
