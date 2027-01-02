@@ -1,21 +1,17 @@
 {
-  "generatedAt": "2027-01-01T11:00:24.606Z",
+  "generatedAt": "2027-01-02T10:19:29.219Z",
   "propertyId": "properties/563305504",
   "firebase": {
     "pending": false,
     "installs": 106,
     "installUsers": 106,
-    "videoDownloads": 1516,
+    "videoDownloads": 1525,
     "videoDownloadUsers": 49,
-    "activeUsers28d": 52,
-    "sessions28d": 344,
-    "crashFreeUsersRate": 0.962962962962963,
+    "activeUsers28d": 49,
+    "sessions28d": 341,
+    "crashFreeUsersRate": 0.9615384615384616,
     "bytes": null,
     "videosByDay": [
-      {
-        "date": "2026-12-19",
-        "count": 223
-      },
       {
         "date": "2026-12-20",
         "count": 17
@@ -66,7 +62,11 @@
       },
       {
         "date": "2027-01-01",
-        "count": 18
+        "count": 26
+      },
+      {
+        "date": "2027-01-02",
+        "count": 1
       }
     ]
   },
@@ -76,12 +76,12 @@
     "summaryDays": 90,
     "summary": {
       "totalUsers": 124,
-      "totalSessions": 1411,
+      "totalSessions": 1427,
       "events": 10,
       "impactedUsers": 5,
       "impactedSessions": 9,
       "crashFreeUsersPercent": 95.96774,
-      "crashFreeSessionsPercent": 99.36215
+      "crashFreeSessionsPercent": 99.36931
     },
     "issueCount": 1,
     "openIssues": 1,
@@ -108,16 +108,16 @@
           "SIGNAL_FRESH"
         ],
         "sampleEvent": "projects/857559958905/apps/1:857559958905:android:e670e3294be504e9b95ba8/events/6B35FE1B02B600012DED1772EA22E1F9_2303805885650091995",
-        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/197f23db81b6cbd0285dd4bf29feccfc?&time=1798196427000:1798801227000"
+        "uri": "https://console.firebase.google.com/v1/appid/project/vidgrab-app-prod/crashlytics/app/1:857559958905:android:e670e3294be504e9b95ba8/issues/197f23db81b6cbd0285dd4bf29feccfc?&time=1798280372000:1798885172000"
       }
     ]
   },
   "traffic": null,
   "github": {
     "releaseCount": 22,
-    "apkDownloads": 277,
-    "assetDownloads": 376,
+    "apkDownloads": 278,
+    "assetDownloads": 378,
     "latestTag": "v1.3.8",
-    "latestDownloads": 24
+    "latestDownloads": 25
   }
 }
