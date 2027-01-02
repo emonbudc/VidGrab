@@ -203,28 +203,38 @@ class ShortsViewModel(
         val option = PlaybackTuning.chooseAutoOption(
             d.options, cap, com.vidgrab.app.core.common.DeviceCodecs.hasHardwareVp9, com.vidgrab.app.core.media.MediaEngine.hasHardwareAv1,
         )
-        val uri = option?.url ?: d.playbackUrl ?: d.hlsUrl ?: run {
-            shortRecovering = false
-            _ui.update { it.copy(failedUrl = d.item.url) }
-            return
+        val hls = d.hlsUrl?.takeIf { it.isNotBlank() }
+        val dash = d.dashUrl?.takeIf { it.isNotBlank() }
+        val (uri, audioUri, mimeType) = when {
+            hls != null -> Triple(hls, null, "application/x-mpegURL")
+            dash != null -> Triple(dash, null, "application/dash+xml")
+            option != null -> Triple(option.url, option.audioUrl, null)
+            d.playbackUrl != null -> Triple(d.playbackUrl, null, null)
+            else -> {
+                shortRecovering = false
+                _ui.update { it.copy(failedUrl = d.item.url) }
+                return
+            }
         }
         player.play(
             listOf(
                 PlayItem(
                     id = "web:" + d.item.url,
-                    uri = uri,
+                    uri = uri!!,
                     title = d.item.title,
                     artist = d.item.uploader,
                     artwork = d.item.thumbnail,
                     isVideo = true,
-                    audioUri = option?.audioUrl,
+                    audioUri = audioUri,
                     subtitles = d.subtitles,
                     headers = d.headers,
                     loop = true,
                     resume = false,
+                    mimeType = mimeType,
                 ),
             ),
         )
+        player.setMaxVideoHeight(if (mimeType != null) cap else Int.MAX_VALUE)
     }
 
     /**

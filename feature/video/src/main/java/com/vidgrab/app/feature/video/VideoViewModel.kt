@@ -499,9 +499,14 @@ class VideoViewModel(
                 playedMs = 0
                 hasPlayed = false
                 lastStepDownAtMs = now
-                val speed = state.speed
-                play(loaded, audioOnly = false, at = player.currentPositionMs)
-                player.setSpeed(speed)
+                if (state.current?.mimeType != null) {
+                    // Adaptive stream: cap track selector in place without wiping the buffer.
+                    player.setMaxVideoHeight(nextCap)
+                } else {
+                    val speed = state.speed
+                    play(loaded, audioOnly = false, at = player.currentPositionMs)
+                    player.setSpeed(speed)
+                }
             }
         }
         wasBuffering = bufferingNow
@@ -560,19 +565,30 @@ class VideoViewModel(
             } else {
                 null
             }
-        val (uri, audio) = when {
-            audioOnly && d.audioPlaybackUrl != null -> d.audioPlaybackUrl to null
-            item.isLive && d.hlsUrl != null -> d.hlsUrl to null
-            hd != null -> hd.url to hd.audioUrl
-            d.playbackUrl != null -> d.playbackUrl to null
-            d.hlsUrl != null -> d.hlsUrl to null
+        val isAuto = _quality.value == AUTO
+        val hls = d.hlsUrl?.takeIf { it.isNotBlank() }
+        val dash = d.dashUrl?.takeIf { it.isNotBlank() }
+        val (uri, audio, mime) = when {
+            audioOnly && d.audioPlaybackUrl != null -> Triple(d.audioPlaybackUrl, null, null)
+            item.isLive && hls != null -> Triple(hls, null, "application/x-mpegURL")
+            !audioOnly && isAuto && hls != null -> Triple(hls, null, "application/x-mpegURL")
+            !audioOnly && isAuto && dash != null -> Triple(dash, null, "application/dash+xml")
+            hd != null -> Triple(hd.url, hd.audioUrl, null)
+            d.playbackUrl != null -> Triple(d.playbackUrl, null, null)
+            hls != null -> Triple(hls, null, "application/x-mpegURL")
+            dash != null -> Triple(dash, null, "application/dash+xml")
             else -> return
         }
         player.play(
             listOf(PlayItem(id = "web:" + item.url, uri = uri!!, title = item.title, artist = item.uploader, artwork = item.thumbnail, isVideo = !audioOnly,
-                audioUri = audio, startPositionMs = at, subtitles = d.subtitles, headers = d.headers)),
+                audioUri = audio, startPositionMs = at, subtitles = d.subtitles, headers = d.headers, mimeType = mime)),
             audioOnly = audioOnly,
         )
+        if (!audioOnly && isAuto && mime != null) {
+            player.setMaxVideoHeight(autoCap)
+        } else if (!audioOnly) {
+            player.setMaxVideoHeight(Int.MAX_VALUE)
+        }
     }
 
     /** Switches to audio-only so playback continues after leaving the screen. */

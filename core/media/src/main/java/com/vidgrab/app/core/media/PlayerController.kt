@@ -48,6 +48,8 @@ data class PlayItem(
     val loop: Boolean = false,
     /** Shorts start from the beginning every time; no resume position. */
     val resume: Boolean = true,
+    /** Optional MIME type hint for adaptive manifests (e.g. DASH/HLS) without .mpd/.m3u8 extension. */
+    val mimeType: String? = null,
 ) {
     val resumeKey: String get() = historyKey ?: id
 }
@@ -290,6 +292,11 @@ class PlayerController(
         audioOnly = on
         engine.setAudioOnly(on)
         _state.update { it.copy(audioOnly = on) }
+    }
+
+    /** Caps adaptive video height without restarting playback or dropping the buffer. */
+    fun setMaxVideoHeight(maxHeight: Int) {
+        engine.setMaxVideoHeight(maxHeight)
     }
 
     /** Player volume (0 = muted), independent of the device volume. */

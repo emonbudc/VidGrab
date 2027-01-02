@@ -38,7 +38,7 @@ internal object YtDlpFormats {
         data class F(
             val url: String, val ext: String, val height: Int, val width: Int, val hasV: Boolean, val hasA: Boolean,
             val proto: StreamProtocol?, val size: Long, val abr: Double, val tbr: Double, val note: String?,
-            val vcodec: String?, val acodec: String?, val id: String?, val quality: Double,
+            val vcodec: String?, val acodec: String?, val id: String?, val quality: Double, val fps: Int,
         ) {
             val video get() = Codecs.video(vcodec, av1Playable)
             val audio get() = Codecs.audio(acodec, ext)
@@ -65,6 +65,7 @@ internal object YtDlpFormats {
                     ?: (f.num("tbr") ?: f.num("vbr") ?: f.num("abr"))?.let { kbps -> duration?.let { (kbps * 1000 / 8 * it).toLong() } } ?: -1,
                 abr = f.num("abr") ?: 0.0, tbr = f.num("tbr") ?: 0.0, note = f.str("format_note"),
                 vcodec = vcodec, acodec = acodec, id = f.str("format_id"), quality = f.num("quality") ?: 0.0,
+                fps = (f.num("fps") ?: 0.0).toInt(),
             )
         }
         if (fs.isEmpty()) return null
@@ -131,8 +132,8 @@ internal object YtDlpFormats {
                 },
                 info = (if (webm) "WEBM" else "MP4") + if (v.proto == StreamProtocol.HLS) " · HLS" else "",
                 ext = if (webm) "webm" else "mp4", mimeType = if (webm) "video/webm" else "video/mp4", url = v.url, audioUrl = a?.url,
-                sizeBytes = v.size, audioSizeBytes = a?.size ?: -1, height = res, protocol = v.proto!!,
-                label = if (res >= 1080) "HD" else null,
+                sizeBytes = v.size, audioSizeBytes = a?.size ?: -1, bitrate = v.tbr.toInt(), height = res, protocol = v.proto!!,
+                label = if (res >= 1080) "HD" else null, fps = v.fps, codec = v.vcodec.orEmpty(),
             )
         }
         if (audioOnly.isEmpty()) videos.firstOrNull { it.first >= 240 || it.first == 0 }?.let { (h, v, a) ->

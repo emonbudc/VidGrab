@@ -20,9 +20,9 @@ object PlaybackTuning {
     const val MIN_BUFFER_MOBILE_MS = 30_000
     const val MAX_BUFFER_MS = 90_000
 
-    /** Media needed before first frame / after a stall: lower = starts sooner, slightly more stall-prone. */
-    const val BUFFER_FOR_PLAYBACK_MS = 700
-    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
+    /** Media needed before first frame / after a stall: enough runway to avoid start/stall thrashing. */
+    const val BUFFER_FOR_PLAYBACK_MS = 1_200
+    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_500
     const val BACK_BUFFER_MS = 30_000
 
     /**

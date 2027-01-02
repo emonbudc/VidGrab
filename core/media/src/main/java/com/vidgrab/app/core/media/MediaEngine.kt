@@ -294,12 +294,21 @@ class MediaEngine private constructor(
     // The signed-in browser session only applies to Google/YouTube URLs; every other source stays anonymous.
     private val baseDataSourceFactory = resolvingFactory(emptyMap(), USER_AGENT)
 
+    private fun isGoogleVideoCdn(uri: String): Boolean {
+        val host = Uri.parse(uri).host?.lowercase() ?: return false
+        return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+    }
+
     private fun resolvingFactory(headers: Map<String, String>, userAgent: String): DataSource.Factory =
         ResolvingDataSource.Factory(DefaultDataSource.Factory(context, httpFactory(userAgent))) { spec ->
-            val merged = if (headers.isEmpty()) {
-                BrowserSession.headers(spec.uri.toString())
+            val uriString = spec.uri.toString()
+            // Keep signed-in Google session cookies off googlevideo.com CDN media segment requests.
+            val merged = if (isGoogleVideoCdn(uriString)) {
+                headers
+            } else if (headers.isEmpty()) {
+                BrowserSession.headers(uriString)
             } else {
-                BrowserSession.withSession(spec.uri.toString(), headers)
+                BrowserSession.withSession(uriString, headers)
             }
             if (merged.isEmpty()) spec else spec.withRequestHeaders(merged)
         }
@@ -560,6 +569,15 @@ class MediaEngine private constructor(
         if (on) _snapshot.value = _snapshot.value.copy(hasVideo = false)
     }
 
+    /** Caps adaptive video selection at [maxHeight] without stopping or resetting the buffer. */
+    fun setMaxVideoHeight(maxHeight: Int) {
+        val p = player ?: return
+        val height = if (maxHeight > 0) maxHeight else Int.MAX_VALUE
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, height)
+            .build()
+    }
+
     /** Attaches a view for the picture; the most recently attached view owns the surface. */
     fun attachVideo(view: PlayerView) {
         val p = ensurePlayer()
@@ -675,26 +693,27 @@ class MediaEngine private constructor(
 
     private fun buildSource(item: PlayItem, subtitle: SubtitleTrack?): MediaSource {
         val mainUri = if (audioOnly) item.audioUri?.takeIf { it.isNotBlank() } ?: item.uri else item.uri
+        val mainMime = if (audioOnly) null else item.mimeType
         val cacheable = mainUri.startsWith("http://", true) || mainUri.startsWith("https://", true)
         val sourceFactory = dataSourceFactory(item.headers, cacheable)
-        val mainItem = mediaItem(mainUri, subtitle)
+        val mainItem = mediaItem(mainUri, subtitle, mainMime)
         val separateAudio = if (!audioOnly) item.audioUri?.takeIf { it.isNotBlank() } else null
-        if (separateAudio != null && !isAdaptive(mainUri) && !isRtsp(mainUri)) {
+        if (separateAudio != null && !isAdaptive(mainUri, mainMime) && !isRtsp(mainUri)) {
             return MergingMediaSource(
                 progressive(mainItem, sourceFactory),
-                progressive(mediaItem(separateAudio, null), sourceFactory),
+                progressive(mediaItem(separateAudio, null, null), sourceFactory),
             )
         }
         if (isRtsp(mainUri)) return RtspMediaSource.Factory().createMediaSource(mainItem)
         return DefaultMediaSourceFactory(sourceFactory).createMediaSource(mainItem)
     }
 
-    private fun mediaItem(uriString: String, subtitle: SubtitleTrack?): ExoMediaItem {
+    private fun mediaItem(uriString: String, subtitle: SubtitleTrack?, explicitMime: String? = null): ExoMediaItem {
         val uri = Uri.parse(uriString)
         val builder = ExoMediaItem.Builder().setUri(uri)
         // Signed stream URLs change every extraction; a stable key lets the disk cache hit anyway.
         PlaybackTuning.cacheKey(uriString)?.let(builder::setCustomCacheKey)
-        inferMime(uri)?.let(builder::setMimeType)
+        (explicitMime?.takeIf { it.isNotBlank() } ?: inferMime(uri))?.let(builder::setMimeType)
         subtitle?.let { track ->
             val config = ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
                 .setMimeType(subtitleMime(track.mimeType))
@@ -719,7 +738,10 @@ class MediaEngine private constructor(
         }
     }
 
-    private fun isAdaptive(uri: String): Boolean {
+    private fun isAdaptive(uri: String, mimeType: String? = null): Boolean {
+        if (mimeType.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
+            mimeType.equals(MimeTypes.APPLICATION_MPD, ignoreCase = true)
+        ) return true
         val path = Uri.parse(uri).path.orEmpty().lowercase()
         return path.endsWith(".m3u8") || path.endsWith(".mpd")
     }

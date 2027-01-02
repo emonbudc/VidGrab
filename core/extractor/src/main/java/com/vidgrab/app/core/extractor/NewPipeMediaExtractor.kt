@@ -262,12 +262,12 @@ class NewPipeMediaExtractor(
         muxed.groupBy { it.height }.forEach { (h, list) ->
             // Lightest frame rate first: 720p60 is roughly double the bitrate of 720p30.
             val v = list.sortedWith(compareBy({ rank(it) }, { it.fps })).first()
-            byHeight[h to true] = v.toOption(null, 0)
+            byHeight[h to true] = v.toOption(null, 0, info.duration)
         }
         videoOnly.groupBy { it.height }.forEach { (h, list) ->
             val audio = audioFor(h) ?: return@forEach
             val v = list.sortedWith(compareBy({ rank(it) }, { it.fps })).first()
-            byHeight[h to false] = v.toOption(audio, audio.size())
+            byHeight[h to false] = v.toOption(audio, audio.size(), info.duration)
         }
         byHeight.values
             .sortedWith(compareBy({ it.height }, { if (it.audioUrl == null) 0 else 1 }))
@@ -288,7 +288,7 @@ class NewPipeMediaExtractor(
         label = label,
     )
 
-    private fun VideoStream.toOption(audio: AudioStream?, audioSize: Long): DownloadOption {
+    private fun VideoStream.toOption(audio: AudioStream?, audioSize: Long, durationSec: Long): DownloadOption {
         // Vertical videos (Shorts) are named by their short side, like the YouTube app: 1080x1920 is 1080p.
         val res = if (width in 1 until height) width else height
         val q = "${res}p"
@@ -318,6 +318,7 @@ class NewPipeMediaExtractor(
             audioUrl = audio?.content,
             sizeBytes = size(),
             audioSizeBytes = if (audio != null) audioSize else -1,
+            bitrate = if (size() > 0 && durationSec > 0) (size() * 8L / (durationSec * 1000L)).toInt() else 0,
             height = res,
             fps = fps,
             codec = codec.orEmpty(),

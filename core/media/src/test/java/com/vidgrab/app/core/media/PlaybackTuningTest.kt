@@ -155,8 +155,8 @@ class PlaybackTuningTest {
 
     @Test
     fun `buffer and cache tuning values`() {
-        assertEquals(700, PlaybackTuning.BUFFER_FOR_PLAYBACK_MS)
-        assertEquals(1_500, PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+        assertEquals(1_200, PlaybackTuning.BUFFER_FOR_PLAYBACK_MS)
+        assertEquals(3_500, PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
         assertEquals(15_000, PlaybackTuning.minBufferMs(onWifi = true))
         assertEquals(30_000, PlaybackTuning.minBufferMs(onWifi = false))
         // LoadControl invariants: start/rebuffer below min, min below max.
